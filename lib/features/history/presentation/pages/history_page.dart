@@ -30,20 +30,20 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Refresh otomatis saat tab History kembali aktif, agar foto baru dari
-    // menu Live (beserta analisis YOLO-nya) langsung muncul.
+    // Sinkronkan polling realtime dengan status aktif tab History di
+    // IndexedStack: aktif & langsung refresh saat kembali ke tab ini,
+    // jeda saat berpindah ke tab lain.
     final isActive = TickerMode.of(context);
-    if (_wasActive == false && isActive) {
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
+    if (_wasActive != isActive) {
+      final shouldRefreshNow = _wasActive == false && isActive;
+      _wasActive = isActive;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        try {
-          await ref.read(incubatorHistoryProvider.notifier).refresh();
-        } on ApiException {
-          // Kegagalan sudah ditampilkan lewat state provider.
-        }
+        ref
+            .read(incubatorHistoryProvider.notifier)
+            .setActive(isActive, refreshNow: shouldRefreshNow);
       });
     }
-    _wasActive = isActive;
   }
 
   @override

@@ -263,4 +263,67 @@ void main() {
     expect(find.text('Lampu pemanas'), findsOneWidget);
     expect(find.text('Menyala'), findsOneWidget);
   });
+
+  testWidgets('HistoryPage memperbarui daftar foto otomatis tanpa refresh', (
+    tester,
+  ) async {
+    const size = Size(360, 640);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    var pollCount = 0;
+    final dynamicClient = MockClient((request) async {
+      pollCount++;
+      final historyItems = pollCount == 1
+          ? '''
+            {"id": "c", "filename": "inc_3.jpg", "url": "$_fakeImageUri",
+             "timestamp": 1762900020, "temperature": 37.3, "humidity": 58.7,
+             "lamp": true, "motor": false, "size_kb": 200}
+            '''
+          : '''
+            {"id": "d", "filename": "inc_4.jpg", "url": "$_fakeImageUri",
+             "timestamp": 1762900050, "temperature": 37.4, "humidity": 58.5,
+             "lamp": true, "motor": false, "size_kb": 99},
+            {"id": "c", "filename": "inc_3.jpg", "url": "$_fakeImageUri",
+             "timestamp": 1762900020, "temperature": 37.3, "humidity": 58.7,
+             "lamp": true, "motor": false, "size_kb": 200}
+            ''';
+      return http.Response(
+        '{"status":"online","online":true,"image":"$_fakeImageUri",'
+        '"temperature":37.3,"humidity":58.7,"history":[$historyItems]}',
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+
+    final router = GoRouter(
+      initialLocation: '/test',
+      routes: [
+        GoRoute(path: '/test', builder: (context, state) => const HistoryPage()),
+        GoRoute(path: '/home', builder: (context, state) => const Scaffold()),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [apiClientProvider.overrideWithValue(dynamicClient)],
+        child: MaterialApp.router(theme: AppTheme.light, routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('200 KB'), findsOneWidget);
+    expect(find.text('99 KB'), findsNothing);
+
+    // Tunggu 5 detik polling realtime -> foto baru muncul otomatis tanpa klik refresh.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    expect(find.text('99 KB'), findsOneWidget);
+    expect(find.text('200 KB'), findsOneWidget);
+  });
 }

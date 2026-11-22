@@ -20,7 +20,6 @@ class DashboardPage extends ConsumerStatefulWidget {
 
 class _DashboardPageState extends ConsumerState<DashboardPage> {
   bool _resumingMotor = false;
-  String? _motorMessage;
 
   final Color navy = const Color(0xFF0D3158);
   final Color blue = const Color(0xFF315F9B);
@@ -119,8 +118,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               const SizedBox(height: 20),
 
               if (snapshot.crackAlerts.isNotEmpty ||
-                  snapshot.motorPaused == true ||
-                  _motorMessage != null) ...[
+                  snapshot.motorPaused == true) ...[
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(16),
@@ -131,19 +129,22 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Peringatan telur retak',
-                        style: TextStyle(
+                      Text(
+                        snapshot.crackAlerts.isNotEmpty
+                            ? 'Peringatan telur retak'
+                            : 'Rotasi motor dijeda',
+                        style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           color: Color(0xFF743C00),
                           fontSize: 16,
                         ),
                       ),
                       const SizedBox(height: 8),
-                      if (snapshot.crackAlerts.isNotEmpty)
-                        Text(
-                          '${snapshot.crackAlerts.length} telur terdeteksi retak dengan confidence di atas ${snapshot.crackConfidencePercent}%. Periksa dan pindahkan telur yang retak, lalu periksa ulang.',
-                        ),
+                      Text(
+                        snapshot.crackAlerts.isNotEmpty
+                            ? '${snapshot.crackAlerts.length} telur terdeteksi retak dengan confidence di atas ${snapshot.crackConfidencePercent}%. Periksa dan pindahkan telur yang retak, lalu periksa ulang.'
+                            : 'Tidak ada telur retak di atas ambang ${snapshot.crackConfidencePercent}% pada foto terbaru, tetapi rotasi motor masih dijeda.',
+                      ),
                       const SizedBox(height: 8),
                       Text(
                         !snapshot.online
@@ -155,7 +156,6 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                                 null => 'Telemetri jeda motor belum tersedia.',
                               },
                       ),
-                      if (_motorMessage != null) Text(_motorMessage!),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
@@ -208,43 +208,61 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                                   : 'Periksa ulang',
                             ),
                           ),
-                          FilledButton(
-                            onPressed: _resumingMotor
-                                ? null
-                                : () async {
-                                    setState(() {
-                                      _resumingMotor = true;
-                                      _motorMessage = null;
-                                    });
-                                    try {
-                                      await ref
-                                          .read(incubatorRepositoryProvider)
-                                          .resumeMotor();
-                                      if (mounted) {
-                                        setState(
-                                          () => _motorMessage =
-                                              'Perintah melanjutkan dikirim. Tunggu telemetri perangkat untuk konfirmasi.',
-                                        );
+                          if (snapshot.motorPaused != false)
+                            FilledButton(
+                              onPressed: _resumingMotor
+                                  ? null
+                                  : () async {
+                                      setState(() => _resumingMotor = true);
+                                      try {
+                                        await ref
+                                            .read(incubatorRepositoryProvider)
+                                            .resumeMotor();
+                                        try {
+                                          await ref
+                                              .read(
+                                                incubatorLatestProvider
+                                                    .notifier,
+                                              )
+                                              .refresh();
+                                        } catch (_) {}
+                                        if (context.mounted) {
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                'Perintah melanjutkan dikirim. Tunggu telemetri perangkat untuk konfirmasi.',
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      } catch (_) {
+                                        if (context.mounted) {
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                'Perintah gagal dikirim. Coba lagi.',
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      } finally {
+                                        if (mounted) {
+                                          setState(
+                                            () => _resumingMotor = false,
+                                          );
+                                        }
                                       }
-                                    } catch (_) {
-                                      if (mounted) {
-                                        setState(
-                                          () => _motorMessage =
-                                              'Perintah gagal dikirim. Coba lagi.',
-                                        );
-                                      }
-                                    } finally {
-                                      if (mounted) {
-                                        setState(() => _resumingMotor = false);
-                                      }
-                                    }
-                                  },
-                            child: Text(
-                              _resumingMotor
-                                  ? 'Mengirim...'
-                                  : 'Lanjutkan motor',
+                                    },
+                              child: Text(
+                                _resumingMotor
+                                    ? 'Mengirim...'
+                                    : 'Lanjutkan motor',
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ],
@@ -423,9 +441,11 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                     child: eggStat(
                       icon: Icons.grid_view_rounded,
                       title: 'Total Telur',
-                      count: snapshot.totalEggs > 0
+                      count: snapshot.detectionStatus == 'success'
                           ? '${snapshot.totalEggs}'
-                          : '--',
+                          : (snapshot.totalEggs > 0
+                                ? '${snapshot.totalEggs}'
+                                : '--'),
                       color: const Color(0xFFEAF1FF),
                     ),
                   ),

@@ -87,6 +87,8 @@ class IncubatorLatestNotifier extends AsyncNotifier<IncubatorSnapshot> {
         }
       }
       if (_disposed) return null;
+      final previousPhotoUrl = state.value?.image.networkUrl;
+      final previousCaptureAt = state.value?.lastCaptureAt;
       final repo = ref.read(incubatorRepositoryProvider);
       final commandId = await repo.triggerCapture();
       final stopwatch = Stopwatch()..start();
@@ -94,7 +96,12 @@ class IncubatorLatestNotifier extends AsyncNotifier<IncubatorSnapshot> {
         await Future<void>.delayed(_recapturePollInterval);
         if (_disposed) return null;
         if (!_foreground) continue;
-        final snapshot = await repo.fetchLatest(captureCommandId: commandId);
+        final IncubatorSnapshot snapshot;
+        try {
+          snapshot = await repo.fetchLatest(captureCommandId: commandId);
+        } catch (_) {
+          continue;
+        }
         if (_disposed) return null;
         state = AsyncData(snapshot);
         final candidate = snapshot.captureResult;
@@ -104,6 +111,23 @@ class IncubatorLatestNotifier extends AsyncNotifier<IncubatorSnapshot> {
               result.detectionStatus != 'pending') {
             return result;
           }
+          continue;
+        }
+        // Fallback untuk backend yang belum mengirim field `capture_result`.
+        final photoChanged =
+            (snapshot.image.networkUrl != null &&
+                snapshot.image.networkUrl != previousPhotoUrl) ||
+            (snapshot.lastCaptureAt != null &&
+                snapshot.lastCaptureAt != previousCaptureAt);
+        if (photoChanged &&
+            (snapshot.detectionStatus == 'success' ||
+                snapshot.detectionStatus == 'failed')) {
+          return IncubatorCaptureResult(
+            commandId: commandId,
+            status: 'received',
+            detectionStatus: snapshot.detectionStatus,
+            totalEggs: snapshot.totalEggs,
+          );
         }
       }
       return result;

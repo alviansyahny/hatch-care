@@ -104,7 +104,7 @@ class EggDetection {
   final double height;
 
   /// `true` jika model mengklasifikasikan telur sebagai retak.
-  bool get isCracked => label.toLowerCase() == 'retak';
+  bool get isCracked => label.trim().toLowerCase() == 'retak';
 
   /// `true` jika koordinat box valid untuk digambar.
   bool get hasBox => width > 0 && height > 0;

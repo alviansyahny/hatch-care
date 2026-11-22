@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:hatch_care/core/config/app_config.dart';
@@ -14,20 +15,71 @@ import 'package:hatch_care/features/live/presentation/providers/incubator_provid
 
 /// State halaman History: daftar tangkapan kamera + kondisi terkini.
 ///
-/// Satu panggilan `GET /incubator/latest` sudah memuat semuanya (history
-/// 1 jam terakhir beserta deteksi YOLO tiap foto, telemetri). Tidak ada
-/// polling — data disegarkan saat tab dibuka dan lewat tombol refresh.
+/// Polling ringan tiap 5 detik saat tab History aktif dan app di foreground,
+/// otomatis berhenti saat tab tidak aktif, app di background, atau layar
+/// ditutup.
 class IncubatorHistoryNotifier extends AsyncNotifier<CaptureHistoryData> {
+  static const _pollInterval = Duration(seconds: 5);
+
+  Timer? _timer;
   bool _inFlight = false;
+  bool _disposed = false;
+  bool _foreground = true;
+  bool _active = true;
+  AppLifecycleListener? _lifecycle;
 
   @override
-  FutureOr<CaptureHistoryData> build() => _fetch();
+  FutureOr<CaptureHistoryData> build() {
+    ref.onDispose(_stop);
+    final lifecycleState = WidgetsBinding.instance.lifecycleState;
+    _foreground =
+        lifecycleState == null || lifecycleState == AppLifecycleState.resumed;
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        final foreground = state == AppLifecycleState.resumed;
+        if (_foreground == foreground) return;
+        _foreground = foreground;
+        if (foreground) {
+          _startTimer();
+          if (_active) unawaited(_poll());
+        } else {
+          _stopTimer();
+        }
+      },
+    );
+    _startTimer();
+    return _fetch();
+  }
 
-  /// Fetch manual (tombol refresh / buka ulang layar).
+  /// Menyesuaikan polling dengan status aktif tab History di `IndexedStack`.
+  void setActive(bool active, {bool refreshNow = false}) {
+    if (_disposed) return;
+    _active = active;
+    if (active) {
+      _startTimer();
+      if (refreshNow) unawaited(_poll());
+    } else {
+      _stopTimer();
+    }
+  }
+
+  /// Fetch manual (tombol refresh).
   Future<void> refresh() => _fetch(manual: true);
 
-  Future<CaptureHistoryData> _fetch({bool manual = false}) async {
-    if (_inFlight) {
+  Future<void> _poll() async {
+    if (_disposed || !_foreground || !_active || _inFlight) return;
+    try {
+      await _fetch(silent: true);
+    } catch (_) {
+      // Tick berikutnya akan mencoba lagi tanpa menghapus data yang tampil.
+    }
+  }
+
+  Future<CaptureHistoryData> _fetch({
+    bool manual = false,
+    bool silent = false,
+  }) async {
+    if (_disposed || _inFlight) {
       return state.value ?? const CaptureHistoryData.empty();
     }
     _inFlight = true;
@@ -39,17 +91,38 @@ class IncubatorHistoryNotifier extends AsyncNotifier<CaptureHistoryData> {
           .read(incubatorRepositoryProvider)
           .fetchLatest(includeHistory: true);
       final data = _toHistoryData(snapshot);
-      state = AsyncData(data);
+      if (!_disposed) {
+        state = AsyncData(data);
+      }
       return data;
-    } on ApiException catch (e) {
-      state = AsyncError(e, StackTrace.current);
+    } on ApiException catch (e, stack) {
+      if (!_disposed && (!silent || !state.hasValue)) {
+        state = AsyncError(e, stack);
+      }
       rethrow;
     } finally {
       _inFlight = false;
-      if (manual) {
+      if (manual && !_disposed) {
         ref.read(captureRefreshingProvider.notifier).set(false);
       }
     }
+  }
+
+  void _startTimer() {
+    if (_disposed || !_foreground || !_active) return;
+    _timer ??= Timer.periodic(_pollInterval, (_) => unawaited(_poll()));
+  }
+
+  void _stopTimer() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  void _stop() {
+    _disposed = true;
+    _stopTimer();
+    _lifecycle?.dispose();
+    _lifecycle = null;
   }
 
   /// Memetakan snapshot Live menjadi data halaman History.

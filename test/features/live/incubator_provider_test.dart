@@ -210,4 +210,65 @@ void main() {
     subscription.close();
     container.dispose();
   });
+
+  testWidgets(
+    'recapture selesai saat foto baru + YOLO masuk tanpa capture_result',
+    (tester) async {
+      final repo = FakeRepository();
+      repo.next = () async => const IncubatorSnapshot(
+        online: true,
+        image: IncubatorImage.network('https://example.com/inc_1.jpg'),
+        totalEggs: 2,
+        detectionStatus: 'success',
+        detections: [],
+        history: [],
+      );
+      final container = ProviderContainer(
+        overrides: [incubatorRepositoryProvider.overrideWithValue(repo)],
+      );
+      final subscription = container.listen(incubatorLatestProvider, (_, _) {});
+      final recaptureSub = container.listen(
+        incubatorRecaptureProvider,
+        (_, _) {},
+      );
+      await tester.pump();
+
+      final future = container.read(incubatorLatestProvider.notifier).recapture();
+      var finished = false;
+      unawaited(future.then((_) => finished = true));
+
+      // Foto baru masuk tetapi YOLO masih pending -> tetap menunggu.
+      repo.next = () async => const IncubatorSnapshot(
+        online: true,
+        image: IncubatorImage.network('https://example.com/inc_2.jpg'),
+        totalEggs: 0,
+        detectionStatus: 'pending',
+        detections: [],
+        history: [],
+      );
+      await tester.pump(const Duration(seconds: 2));
+      expect(finished, isFalse);
+
+      // YOLO selesai -> langsung berhenti tanpa menunggu timeout 50 detik.
+      repo.next = () async => const IncubatorSnapshot(
+        online: true,
+        image: IncubatorImage.network('https://example.com/inc_2.jpg'),
+        totalEggs: 4,
+        detectionStatus: 'success',
+        detections: [],
+        history: [],
+      );
+      await tester.pump(const Duration(seconds: 2));
+      final result = await future;
+      expect(finished, isTrue);
+      expect(result?.status, 'received');
+      expect(result?.detectionStatus, 'success');
+      expect(result?.totalEggs, 4);
+      expect(container.read(incubatorRecaptureProvider), isFalse);
+
+      recaptureSub.close();
+      subscription.close();
+      container.dispose();
+    },
+  );
 }

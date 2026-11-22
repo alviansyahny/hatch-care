@@ -7,6 +7,7 @@ import 'package:hatch_care/features/egg_check/domain/models/candling_job_models.
 import 'package:hatch_care/features/egg_check/presentation/providers/egg_check_backend_provider.dart';
 import 'package:hatch_care/features/live/domain/models/incubator_models.dart';
 import 'package:hatch_care/features/live/presentation/providers/incubator_provider.dart';
+import 'package:hatch_care/features/live/presentation/providers/sensor_mqtt_provider.dart';
 
 /// Fake state & helper untuk test widget TANPA koneksi jaringan asli.
 /// Semua notifier di-override sehingga tidak ada timer polling berjalan.
@@ -29,6 +30,7 @@ const String _kFakeImageBase64 =
 
 const IncubatorSnapshot kFakeIncubatorSnapshot = IncubatorSnapshot(
   online: true,
+  photoFresh: true,
   statusLabel: 'online',
   image: IncubatorImage.base64(_kFakeImageBase64),
   totalEggs: 2,
@@ -82,7 +84,13 @@ class _FakeIncubatorLatestNotifier extends IncubatorLatestNotifier {
   FutureOr<IncubatorSnapshot> build() => kFakeIncubatorSnapshot;
 
   @override
-  Future<bool> recapture() async => true;
+  Future<IncubatorCaptureResult?> recapture() async =>
+      const IncubatorCaptureResult(
+        commandId: 'manual',
+        status: 'received',
+        detectionStatus: 'success',
+        totalEggs: 2,
+      );
 }
 
 /// Membungkus [child] dengan ProviderScope yang seluruh provider backend-nya
@@ -96,6 +104,7 @@ Widget backendOverriddenScope({required Widget child}) {
       ),
       eggCaptureProvider.overrideWith(_FakeEggCaptureNotifier.new),
       incubatorLatestProvider.overrideWith(_FakeIncubatorLatestNotifier.new),
+      sensorMqttProvider.overrideWith((ref) => const Stream<SensorReadings>.empty()),
     ],
     child: child,
   );

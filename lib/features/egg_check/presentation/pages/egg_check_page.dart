@@ -24,12 +24,6 @@ class EggCheckPage extends ConsumerStatefulWidget {
 }
 
 class _EggCheckPageState extends ConsumerState<EggCheckPage> {
-  // Parameter Capture
-  double exposure = 500;
-  double gain = 0;
-  double quality = 6;
-  double delayMs = 250;
-
   // Hasil Analisis Terpilih
   String selectedStageTitle = 'Foto Asli (Candling)';
   String? selectedImageBase64;
@@ -609,7 +603,7 @@ class _EggCheckPageState extends ConsumerState<EggCheckPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'Pengaturan Kamera & Relay Candling',
+            'Foto candling',
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.bold,
@@ -618,37 +612,12 @@ class _EggCheckPageState extends ConsumerState<EggCheckPage> {
           ),
           const SizedBox(height: 12),
 
-          _buildSliderRow(
-            'Eksposur',
-            exposure,
-            0,
-            1200,
-            isCapturing,
-            (v) => setState(() => exposure = v),
+          const Text(
+            'Menggunakan pengaturan candling yang disimpan di Remote Control.',
           ),
-          _buildSliderRow(
-            'Gain Sensor',
-            gain,
-            0,
-            30,
-            isCapturing,
-            (v) => setState(() => gain = v),
-          ),
-          _buildSliderRow(
-            'Kualitas JPEG',
-            quality,
-            4,
-            15,
-            isCapturing,
-            (v) => setState(() => quality = v),
-          ),
-          _buildSliderRow(
-            'Tunggu LED (ms)',
-            delayMs,
-            100,
-            3000,
-            isCapturing,
-            (v) => setState(() => delayMs = v),
+          TextButton(
+            onPressed: () => context.push('/remote-control'),
+            child: const Text('Buka Remote Control'),
           ),
 
           const SizedBox(height: 14),
@@ -662,14 +631,7 @@ class _EggCheckPageState extends ConsumerState<EggCheckPage> {
                   ? null
                   : () => ref
                         .read(eggCaptureProvider.notifier)
-                        .start(
-                          CaptureParams(
-                            exposure: exposure.toInt(),
-                            gain: gain.toInt(),
-                            quality: quality.toInt(),
-                            settleMs: delayMs.toInt(),
-                          ),
-                        ),
+                        .start(const CaptureParams.saved()),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.deepNavy,
                 foregroundColor: Colors.white,
@@ -732,43 +694,6 @@ class _EggCheckPageState extends ConsumerState<EggCheckPage> {
               ),
             ),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSliderRow(
-    String title,
-    double val,
-    double min,
-    double max,
-    bool isCapturing,
-    ValueChanged<double> onChanged,
-  ) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 100,
-            child: Text(
-              '$title (${val.toInt()}):',
-              style: const TextStyle(
-                fontSize: 11,
-                color: AppColors.textSlateDark,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Slider(
-              value: val,
-              min: min,
-              max: max,
-              activeColor: AppColors.blueAccent,
-              inactiveColor: AppColors.slateBorder,
-              onChanged: isCapturing ? null : onChanged,
-            ),
-          ),
         ],
       ),
     );

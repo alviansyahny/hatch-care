@@ -23,6 +23,7 @@ void main() {
           '"detection":{"status":"success","total_eggs":2,"detections":[]},'
           '"temperature":37.6,"humidity":55.2,"lamp":true,"motor":false,'
           '"rssi":-60,"last_updated":"2026-11-12T10:00:00Z","timestamp":1762900000,'
+          '"photo_timestamp":1762899990,"photo_fresh":true,"sensor_timestamp":1762900000,'
           '"last_seen_sec":5,'
           '"history":[{"filename":"inc_0.jpg","url":"/incubator/photo/inc_0.jpg",'
           '"timestamp":1762899940,"temperature":37.5,"humidity":54.9,'
@@ -47,7 +48,9 @@ void main() {
       expect(snapshot.detections.last.isCracked, isTrue);
       expect(snapshot.crackedEggCount, 1);
       expect(snapshot.detectionConfidences, [0.95, 0.88]);
-      expect(snapshot.lastCaptureAt, isNotNull);
+      expect(snapshot.lastCaptureAt?.millisecondsSinceEpoch, 1762899990000);
+      expect(snapshot.lastSensorAt?.millisecondsSinceEpoch, 1762900000000);
+      expect(snapshot.photoFresh, isTrue);
       expect(snapshot.image.isNetwork, isTrue);
       expect(
         snapshot.image.networkUrl,
@@ -182,21 +185,23 @@ void main() {
       );
     });
 
-    test('triggerCapture POST ke /incubator/control', () async {
+    test('triggerCapture POST ke API dengan token dan membaca ID', () async {
       late http.Request captured;
       final repo = IncubatorRepositoryImpl(
         MockClient((request) async {
           captured = request;
           return http.Response(
-            '{"status":"success"}',
+            '{"status":"success","control":{"captureCommandId":"requested"}}',
             200,
             headers: {'content-type': 'application/json; charset=utf-8'},
           );
         }),
+        token: 'test-token',
       );
-      await repo.triggerCapture();
+      expect(await repo.triggerCapture(), 'requested');
       expect(captured.method, 'POST');
-      expect(captured.url.path, '/incubator/control');
+      expect(captured.url.path, '/api/incubator/control');
+      expect(captured.headers['authorization'], 'Bearer test-token');
       expect(jsonDecode(captured.body), {'triggerCapture': true});
     });
 

@@ -21,6 +21,6 @@ abstract final class AppConfig {
   /// `flutter run --dart-define=AUTH_API_BASE_URL=https://host-lain.com`
   static const String authApiBaseUrl = String.fromEnvironment(
     'AUTH_API_BASE_URL',
-    defaultValue: 'https://serial-verification-recruiting-snowboard.trycloudflare.com/hatch_care_backend/public',
+    defaultValue: 'https://iot.walker880.my.id',
   );
 }

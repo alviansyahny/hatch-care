@@ -14,9 +14,10 @@ import 'package:hatch_care/features/egg_check/domain/repositories/egg_check_repo
 /// Alur data dan status pesan mengikuti versi tim backend; alamat server
 /// dibaca dari [AppConfig].
 class EggCheckRepositoryImpl implements EggCheckRepository {
-  EggCheckRepositoryImpl(this._client);
+  EggCheckRepositoryImpl(this._client, [this._token]);
 
   final Client _client;
+  final String? _token;
 
   String get _base => AppConfig.apiBaseUrl;
 
@@ -93,7 +94,11 @@ class EggCheckRepositoryImpl implements EggCheckRepository {
       final res = await _client
           .post(
             Uri.parse('$_base/egg/capture'),
-            headers: {'Content-Type': 'application/json'},
+            headers: {
+              'Content-Type': 'application/json',
+              if (_token != null) 'Authorization': 'Bearer $_token',
+              'Accept': 'application/json',
+            },
             body: jsonEncode(params.toJson()),
           )
           .timeout(Duration(seconds: 10));

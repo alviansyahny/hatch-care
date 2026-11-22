@@ -39,6 +39,7 @@ dependencies:
   fl_chart: ^1.3.0
   http: ^1.6.0
   shared_preferences: ^2.5.3
+  mqtt_client: ^10.14.0
 
 dev_dependencies:
   flutter_test:

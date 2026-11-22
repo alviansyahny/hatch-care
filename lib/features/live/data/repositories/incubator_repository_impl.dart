@@ -10,17 +10,31 @@ import 'package:hatch_care/features/live/domain/repositories/incubator_repositor
 
 /// Implementasi [IncubatorRepository] memakai klien HTTP bersama.
 class IncubatorRepositoryImpl implements IncubatorRepository {
-  IncubatorRepositoryImpl(this._client);
+  IncubatorRepositoryImpl(this._client, {this.token});
 
   final Client _client;
+  final String? token;
 
   String get _base => AppConfig.apiBaseUrl;
+  Map<String, String> get _headers => {
+    'Accept': 'application/json',
+    if (token != null) 'Authorization': 'Bearer $token',
+  };
 
   @override
-  Future<IncubatorSnapshot> fetchLatest() async {
+  Future<IncubatorSnapshot> fetchLatest({
+    String? captureCommandId,
+    bool includeHistory = false,
+  }) async {
     try {
+      final uri = Uri.parse('$_base/api/incubator/latest').replace(
+        queryParameters: {
+          if (!includeHistory) 'light': '1',
+          'capture_command_id': ?captureCommandId,
+        },
+      );
       final res = await _client
-          .get(Uri.parse('$_base/incubator/latest'))
+          .get(uri, headers: _headers)
           .timeout(const Duration(seconds: 10));
       if (res.statusCode != 200) {
         throw ApiException.serverError(res.statusCode);
@@ -35,18 +49,37 @@ class IncubatorRepositoryImpl implements IncubatorRepository {
   }
 
   @override
-  Future<void> triggerCapture() async {
+  Future<String> triggerCapture() async {
+    final result = await _sendControl({'triggerCapture': true});
+    final control = result is Map ? result['control'] : null;
+    final id = control is Map ? control['captureCommandId'] : null;
+    if (id is! String || id.isEmpty) throw ApiException.dataTidakValid;
+    return id;
+  }
+
+  @override
+  Future<void> resumeMotor() async {
+    await _sendControl({'motorPaused': false});
+  }
+
+  Future<Object?> _sendControl(Map<String, Object> payload) async {
     try {
       final res = await _client
           .post(
-            Uri.parse('$_base/incubator/control'),
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({'triggerCapture': true}),
+            Uri.parse('$_base/api/incubator/control'),
+            headers: {..._headers, 'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
           )
           .timeout(const Duration(seconds: 10));
       if (res.statusCode != 200) {
+        final body = res.body.isEmpty ? null : jsonDecode(res.body);
+        final message = body is Map ? body['message'] : null;
+        if (message is String) {
+          throw ApiException(message, statusCode: res.statusCode);
+        }
         throw ApiException.serverError(res.statusCode);
       }
+      return jsonDecode(res.body);
     } on ApiException {
       rethrow;
     } catch (e) {
@@ -58,7 +91,7 @@ class IncubatorRepositoryImpl implements IncubatorRepository {
   Future<List<IncubatorHistoryEntry>> fetchHistory() async {
     try {
       final res = await _client
-          .get(Uri.parse('$_base/incubator/history'))
+          .get(Uri.parse('$_base/api/incubator/history'), headers: _headers)
           .timeout(const Duration(seconds: 10));
       if (res.statusCode != 200) {
         throw ApiException.serverError(res.statusCode);
@@ -116,9 +149,26 @@ class IncubatorRepositoryImpl implements IncubatorRepository {
       humidity: dto.humidity,
       lamp: dto.lamp,
       motor: dto.motor,
+      motorPaused: dto.motorPaused,
+      crackConfidencePercent: dto.crackConfidencePercent ?? 80,
       rssi: dto.rssi,
-      lastCaptureAt: _parseTime(dto.timestamp, dto.lastUpdated),
+      lastCaptureAt: _parseTime(dto.photoTimestamp, null) ?? latest?.capturedAt,
+      lastSensorAt: _parseTime(dto.sensorTimestamp, null),
+      photoFresh: dto.photoFresh,
+      captureResult: _captureResult(dto.captureResult),
       history: history,
+    );
+  }
+
+  IncubatorCaptureResult? _captureResult(Map? json) {
+    final id = json?['command_id'];
+    final status = json?['status'];
+    if (id is! String || status is! String) return null;
+    return IncubatorCaptureResult(
+      commandId: id,
+      status: status,
+      detectionStatus: json?['detection_status'] as String?,
+      totalEggs: (json?['total_eggs'] as num?)?.toInt(),
     );
   }
 

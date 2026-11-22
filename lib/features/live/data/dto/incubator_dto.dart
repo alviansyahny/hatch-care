@@ -184,9 +184,15 @@ class IncubatorLatestDto {
     this.lamp,
     this.motor,
     this.rssi,
+    this.motorPaused,
+    this.crackConfidencePercent,
     this.lastUpdated,
     this.timestamp,
     this.lastSeenSec,
+    this.photoTimestamp,
+    this.sensorTimestamp,
+    this.photoFresh = false,
+    this.captureResult,
     required this.history,
   });
 
@@ -215,9 +221,15 @@ class IncubatorLatestDto {
   final bool? lamp;
   final bool? motor;
   final int? rssi;
+  final bool? motorPaused;
+  final int? crackConfidencePercent;
   final String? lastUpdated;
   final int? timestamp;
   final int? lastSeenSec;
+  final int? photoTimestamp;
+  final int? sensorTimestamp;
+  final bool photoFresh;
+  final Map? captureResult;
 
   final List<IncubatorHistoryEntryDto> history;
 
@@ -257,6 +269,10 @@ class IncubatorLatestDto {
       humidity: _asDouble(json['humidity']),
       lamp: json['lamp'] is bool ? json['lamp'] as bool : null,
       motor: json['motor'] is bool ? json['motor'] as bool : null,
+      motorPaused: json['motorPaused'] is bool
+          ? json['motorPaused'] as bool
+          : null,
+      crackConfidencePercent: _crackConfidencePercent(json['control']),
       rssi: json['rssi'] is num ? (json['rssi'] as num).toInt() : null,
       lastUpdated: json['last_updated'] is String
           ? json['last_updated'] as String
@@ -266,6 +282,12 @@ class IncubatorLatestDto {
           : null,
       lastSeenSec: json['last_seen_sec'] is num
           ? (json['last_seen_sec'] as num).toInt()
+          : null,
+      photoTimestamp: (json['photo_timestamp'] as num?)?.toInt(),
+      sensorTimestamp: (json['sensor_timestamp'] as num?)?.toInt(),
+      photoFresh: json['photo_fresh'] == true,
+      captureResult: json['capture_result'] is Map
+          ? json['capture_result'] as Map
           : null,
       history: history,
     );
@@ -280,6 +302,14 @@ class IncubatorLatestDto {
     if (value is String && value.isNotEmpty) return value;
     if (value is num) return value.toString();
     return null;
+  }
+
+  static int? _crackConfidencePercent(Object? control) {
+    if (control is! Map) return null;
+    final raw = control['crackConfidencePercent'];
+    if (raw is! num) return null;
+    final value = raw.toInt();
+    return value >= 10 && value <= 99 ? value : null;
   }
 
   static double? _asDouble(Object? value) {

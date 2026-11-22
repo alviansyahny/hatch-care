@@ -10,6 +10,7 @@ import 'package:hatch_care/features/live/presentation/pages/live_page.dart';
 import 'package:hatch_care/features/notification/presentation/pages/notification_page.dart';
 import 'package:hatch_care/features/onboarding/presentation/pages/onboarding_page.dart';
 import 'package:hatch_care/features/setting/presentation/pages/setting_page.dart';
+import 'package:hatch_care/features/remote_control/remote_control_page.dart';
 import 'package:hatch_care/features/shell/presentation/pages/main_shell_page.dart';
 import 'package:hatch_care/features/splash/presentation/pages/splash_page.dart';
 
@@ -46,6 +47,10 @@ final GoRouter appRouter = GoRouter(
     GoRoute(
       path: '/notifications',
       builder: (context, state) => const NotificationPage(),
+    ),
+    GoRoute(
+      path: '/remote-control',
+      builder: (context, state) => const RemoteControlPage(),
     ),
 
     // Shell dengan empat tab navigasi bawah

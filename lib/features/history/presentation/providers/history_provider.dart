@@ -37,7 +37,7 @@ class IncubatorHistoryNotifier extends AsyncNotifier<CaptureHistoryData> {
     try {
       final snapshot = await ref
           .read(incubatorRepositoryProvider)
-          .fetchLatest();
+          .fetchLatest(includeHistory: true);
       final data = _toHistoryData(snapshot);
       state = AsyncData(data);
       return data;

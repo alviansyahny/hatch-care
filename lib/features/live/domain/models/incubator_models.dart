@@ -124,6 +124,20 @@ class EggDetection {
   }
 }
 
+class IncubatorCaptureResult {
+  const IncubatorCaptureResult({
+    required this.commandId,
+    required this.status,
+    this.detectionStatus,
+    this.totalEggs,
+  });
+
+  final String commandId;
+  final String status;
+  final String? detectionStatus;
+  final int? totalEggs;
+}
+
 /// Snapshot kondisi inkubator terkini dari backend.
 class IncubatorSnapshot {
   const IncubatorSnapshot({
@@ -137,8 +151,13 @@ class IncubatorSnapshot {
     this.humidity,
     this.lamp,
     this.motor,
+    this.motorPaused,
+    this.crackConfidencePercent = 80,
     this.rssi,
     this.lastCaptureAt,
+    this.lastSensorAt,
+    this.photoFresh = false,
+    this.captureResult,
     required this.history,
   });
 
@@ -154,12 +173,23 @@ class IncubatorSnapshot {
       humidity = null,
       lamp = null,
       motor = null,
+      motorPaused = null,
+      crackConfidencePercent = 80,
       rssi = null,
       lastCaptureAt = null,
+      lastSensorAt = null,
+      photoFresh = false,
+      captureResult = null,
       history = const [];
 
-  /// Online menurut backend (server memperhitungkan interval capture).
+  /// Perangkat baru saja melaporkan telemetri.
   final bool online;
+
+  final bool photoFresh;
+
+  final DateTime? lastSensorAt;
+
+  final IncubatorCaptureResult? captureResult;
 
   /// Status versi backend: online / idle / no_data (null jika tidak ada).
   final String? statusLabel;
@@ -183,6 +213,21 @@ class IncubatorSnapshot {
   /// Jumlah telur retak pada deteksi terbaru.
   int get crackedEggCount =>
       detections.where((detection) => detection.isCracked).length;
+
+  List<EggDetection> get crackAlerts {
+    final threshold = crackConfidencePercent / 100.0;
+    return detectionStatus == 'success'
+        ? detections
+              .where(
+                (d) =>
+                    d.isCracked &&
+                    d.confidence != null &&
+                    d.confidence! > threshold &&
+                    d.confidence! <= 1,
+              )
+              .toList()
+        : [];
+  }
 
   /// Jumlah telur utuh pada deteksi terbaru.
   int get intactEggCount =>
@@ -209,6 +254,12 @@ class IncubatorSnapshot {
 
   /// Status motor rotasi; null jika sensor belum melapor.
   final bool? motor;
+
+  /// Status jeda yang dilaporkan perangkat, bukan perintah yang dikirim.
+  final bool? motorPaused;
+
+  /// Ambang confidence (%) deteksi telur retak untuk peringatan & jeda motor.
+  final int crackConfidencePercent;
 
   /// Kekuatan sinyal WiFi ESP32 (dBm).
   final int? rssi;

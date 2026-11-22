@@ -98,6 +98,71 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
+  Future<AuthUser> updateProfile({
+    required String token,
+    required String name,
+    required String username,
+    required String email,
+  }) async {
+    try {
+      final res = await _client
+          .put(
+            Uri.parse('$_base/api/user'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({
+              'name': name,
+              'username': username,
+              'email': email,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode != 200) throw _errorFromResponse(res);
+      final user = AuthMeDto.fromJson(jsonDecode(res.body)).user;
+      if (user?.id == null) throw ApiException.dataTidakValid;
+      return _toUser(user!);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      throw ApiException.from(e);
+    }
+  }
+
+  @override
+  Future<void> updatePassword({
+    required String token,
+    required String currentPassword,
+    required String password,
+    required String confirmation,
+  }) async {
+    try {
+      final res = await _client
+          .put(
+            Uri.parse('$_base/api/user/password'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({
+              'current_password': currentPassword,
+              'password': password,
+              'password_confirmation': confirmation,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode != 200) throw _errorFromResponse(res);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      throw ApiException.from(e);
+    }
+  }
+
+  @override
   Future<void> logout({required String token}) async {
     try {
       final res = await _client
@@ -142,12 +207,18 @@ class AuthRepositoryImpl implements AuthRepository {
     if (statusCode == 422) {
       final message = _validationMessage(body);
       if (message != null) return ApiException(message, statusCode: 422);
-      return const ApiException('Data yang dikirim tidak valid.', statusCode: 422);
+      return const ApiException(
+        'Data yang dikirim tidak valid.',
+        statusCode: 422,
+      );
     }
 
     // 401: token tidak valid / kredensial salah.
     if (statusCode == 401) {
-      return const ApiException('Sesi berakhir. Silakan masuk kembali.', statusCode: 401);
+      return const ApiException(
+        'Sesi berakhir. Silakan masuk kembali.',
+        statusCode: 401,
+      );
     }
 
     return ApiException.serverError(statusCode);

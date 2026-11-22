@@ -12,7 +12,7 @@ import 'package:hatch_care/features/live/presentation/widgets/live_candling_disp
 import 'package:hatch_care/features/live/presentation/widgets/live_detection_image.dart';
 
 /// Halaman Live Monitoring inkubator — data nyata dari backend IoT
-/// (polling 20 detik, otomatis berhenti saat background/layar ditutup).
+/// (polling 2 detik, otomatis berhenti saat background).
 class LivePage extends ConsumerWidget {
   const LivePage({super.key});
 
@@ -62,9 +62,17 @@ class LivePage extends ConsumerWidget {
                     ),
                   )
                 : const Icon(Icons.refresh, color: AppColors.neutral),
-            onPressed: asyncSnapshot.isRefreshing
+            onPressed: asyncSnapshot.isRefreshing || isRecapturing
                 ? null
-                : () => ref.read(incubatorLatestProvider.notifier).refresh(),
+                : () async {
+                    try {
+                      await ref
+                          .read(incubatorLatestProvider.notifier)
+                          .refresh();
+                    } on ApiException {
+                      // The page renders the provider's error state.
+                    }
+                  },
           ),
         ],
         shape: const RoundedRectangleBorder(
@@ -111,7 +119,15 @@ class LivePage extends ConsumerWidget {
               // Status Kamera (besar)
               Center(
                 child: Text(
-                  snapshot.online ? 'LIVE' : 'OFFLINE',
+                  hasError
+                      ? 'GAGAL MEMUAT'
+                      : isFirstLoading
+                      ? 'MEMUAT'
+                      : snapshot.image.isEmpty
+                      ? 'BELUM ADA FOTO'
+                      : snapshot.photoFresh && snapshot.online
+                      ? 'LIVE'
+                      : 'FOTO TERAKHIR',
                   style: const TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.w900,
@@ -233,8 +249,7 @@ class LivePage extends ConsumerWidget {
       return '$errorMessage Periksa koneksi internet Anda lalu coba lagi.';
     }
     final buffer = StringBuffer(
-      'Kamera overhead ESP32-CAM mengambil foto tray inkubator secara '
-      'berkala dan memperbarui data otomatis tiap 20 detik.',
+      'Kamera ESP32-CAM mengambil foto rak telur secara berkala.',
     );
     if (snapshot.detectionStatus == 'success') {
       buffer.write(' YOLO mendeteksi ${snapshot.totalEggs} butir telur');
@@ -259,14 +274,18 @@ class LivePage extends ConsumerWidget {
       buffer.write(
         ' Deteksi YOLO gagal pada foto terbaru; foto asli tetap ditampilkan.',
       );
-    } else {
-      buffer.write(' Terakhir terdeteksi ${snapshot.totalEggs} butir telur.');
+    } else if (snapshot.image.isEmpty) {
+      buffer.write(
+        ' Foto belum diterima. Gunakan Periksa Ulang untuk meminta foto.',
+      );
     }
     if (!snapshot.online) {
       buffer.write(
-        ' Inkubator sedang offline — data yang tampil kemungkinan '
-        'sudah tidak terbaru.',
+        ' Telemetri perangkat belum tersedia atau sudah kedaluwarsa.',
       );
+    }
+    if (!snapshot.image.isEmpty && !snapshot.photoFresh) {
+      buffer.write(' Foto baru belum masuk sesuai interval.');
     }
     return buffer.toString();
   }
@@ -297,16 +316,17 @@ class LivePage extends ConsumerWidget {
   Future<void> _handleRecapture(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final received = await ref
+      final result = await ref
           .read(incubatorLatestProvider.notifier)
           .recapture();
       if (!context.mounted) return;
-      final snapshot = ref.read(incubatorLatestProvider).value;
-      final message = switch (snapshot?.detectionStatus) {
-        _ when !received =>
-          'Perintah sudah dikirim, tetapi foto baru belum masuk. Coba lagi.',
+      final message = switch (result?.detectionStatus) {
+        _ when result == null =>
+          'Perintah dikirim, tetapi perangkat belum mengonfirmasi hasilnya.',
+        _ when result.status == 'failed' =>
+          'Perangkat gagal mengambil atau mengunggah foto. Coba lagi.',
         'success' =>
-          'Foto baru diterima: ${snapshot!.totalEggs} telur terdeteksi ulang.',
+          'Foto baru diterima: ${result.totalEggs} telur terdeteksi ulang.',
         'pending' => 'Foto baru diterima. Analisis YOLO masih berjalan.',
         'failed' => 'Foto baru diterima, tetapi deteksi YOLO gagal. Coba lagi.',
         _ => 'Foto baru diterima.',

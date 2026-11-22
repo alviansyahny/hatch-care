@@ -1,19 +1,24 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:hatch_care/core/constants/app_colors.dart';
 import 'package:hatch_care/core/constants/app_spacing.dart';
+import 'package:hatch_care/core/network/api_exception.dart';
+import 'package:hatch_care/features/auth/domain/models/auth_models.dart';
+import 'package:hatch_care/features/auth/presentation/providers/auth_provider.dart';
 
 /// Halaman Setting / Profil pengguna.
 ///
 /// Mengacu pada desain Figma:
 /// - design/screens/14_profil.png
 /// - design/screens/15_setting.png
-class SettingPage extends StatelessWidget {
+class SettingPage extends ConsumerWidget {
   const SettingPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(authSessionProvider);
     return Scaffold(
       backgroundColor: AppColors.neutral,
       appBar: AppBar(
@@ -32,12 +37,6 @@ class SettingPage extends StatelessWidget {
             fontSize: 20,
           ),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.more_vert, color: AppColors.neutral),
-            onPressed: () {},
-          ),
-        ],
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(bottom: Radius.circular(20)),
         ),
@@ -68,31 +67,6 @@ class SettingPage extends StatelessWidget {
                         color: Color(0xFF90B0E0),
                       ),
                     ),
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: Container(
-                        width: 30,
-                        height: 30,
-                        decoration: BoxDecoration(
-                          color: AppColors.tertiary,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Colors.black12,
-                              blurRadius: 4,
-                              offset: Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: const Icon(
-                          Icons.camera_alt,
-                          size: 16,
-                          color: AppColors.primaryDark,
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -100,10 +74,10 @@ class SettingPage extends StatelessWidget {
               const SizedBox(height: AppSpacing.sm),
 
               // Nama Pengguna
-              const Center(
+              Center(
                 child: Text(
-                  'Juliana Intan',
-                  style: TextStyle(
+                  session?.user.name ?? 'Belum masuk',
+                  style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.bold,
                     color: AppColors.primary,
@@ -116,11 +90,9 @@ class SettingPage extends StatelessWidget {
               // Tombol Edit Profil
               Center(
                 child: InkWell(
-                  onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Buka form edit profil')),
-                    );
-                  },
+                  onTap: session == null
+                      ? null
+                      : () => _showAccountForm(context, ref, session, false),
                   borderRadius: BorderRadius.circular(20),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -161,15 +133,23 @@ class SettingPage extends StatelessWidget {
               _buildInfoCard(
                 icon: Icons.alternate_email,
                 label: 'Username',
-                value: '@julianaintan',
+                value: session == null ? '-' : '@${session.user.username}',
               ),
               const SizedBox(height: AppSpacing.sm),
               _buildInfoCard(
                 icon: Icons.mail_outline,
                 label: 'Email',
-                value: 'tang01@gmail.com',
+                value: session?.user.email ?? '-',
               ),
 
+              const SizedBox(height: AppSpacing.lg),
+
+              _buildSettingItem(
+                icon: Icons.tune,
+                title: 'Remote Control',
+                subtitle: 'Pengaturan candling dan inkubator',
+                onTap: () => context.push('/remote-control'),
+              ),
               const SizedBox(height: AppSpacing.lg),
 
               // Bagian Header Pengaturan Akun
@@ -204,11 +184,11 @@ class SettingPage extends StatelessWidget {
                     _buildSettingItem(
                       icon: Icons.lock_reset,
                       title: 'Ubah Password',
-                      subtitle: 'Keamanan sandi SHA-256',
+                      subtitle: 'Perbarui kata sandi akun',
                       onTap: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Menu Ubah Password')),
-                        );
+                        if (session != null) {
+                          _showAccountForm(context, ref, session, true);
+                        }
                       },
                     ),
                     const Divider(
@@ -250,8 +230,19 @@ class SettingPage extends StatelessWidget {
               SizedBox(
                 height: 48,
                 child: ElevatedButton.icon(
-                  onPressed: () {
-                    context.go('/login');
+                  onPressed: () async {
+                    try {
+                      if (session != null) {
+                        await ref
+                            .read(authRepositoryProvider)
+                            .logout(token: session.token);
+                      }
+                    } catch (_) {
+                      // Local logout remains available when the server is unreachable.
+                    } finally {
+                      await ref.read(authSessionProvider.notifier).clear();
+                    }
+                    if (context.mounted) context.go('/login');
                   },
                   icon: const Icon(
                     Icons.logout,
@@ -433,6 +424,170 @@ class SettingPage extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+void _showAccountForm(
+  BuildContext context,
+  WidgetRef ref,
+  AuthSession session,
+  bool password,
+) {
+  showDialog<void>(
+    context: context,
+    builder: (_) => _AccountForm(session: session, password: password),
+  );
+}
+
+class _AccountForm extends ConsumerStatefulWidget {
+  const _AccountForm({required this.session, required this.password});
+  final AuthSession session;
+  final bool password;
+
+  @override
+  ConsumerState<_AccountForm> createState() => _AccountFormState();
+}
+
+class _AccountFormState extends ConsumerState<_AccountForm> {
+  final form = GlobalKey<FormState>();
+  late final List<TextEditingController> fields;
+  bool saving = false;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    final user = widget.session.user;
+    fields =
+        (widget.password
+                ? ['', '', '']
+                : [user.name, user.username, user.email])
+            .map((value) => TextEditingController(text: value))
+            .toList();
+  }
+
+  @override
+  void dispose() {
+    for (final field in fields) {
+      field.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    if (!form.currentState!.validate()) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      final repo = ref.read(authRepositoryProvider);
+      if (widget.password) {
+        await repo.updatePassword(
+          token: widget.session.token,
+          currentPassword: fields[0].text,
+          password: fields[1].text,
+          confirmation: fields[2].text,
+        );
+      } else {
+        final user = await repo.updateProfile(
+          token: widget.session.token,
+          name: fields[0].text.trim(),
+          username: fields[1].text.trim(),
+          email: fields[2].text.trim(),
+        );
+        if (ref.read(authSessionProvider)?.token == widget.session.token) {
+          await ref
+              .read(authSessionProvider.notifier)
+              .setSession(AuthSession(token: widget.session.token, user: user));
+        }
+      }
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.password
+                ? 'Kata sandi berhasil diubah.'
+                : 'Profil berhasil diperbarui.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          error = e is ApiException
+              ? e.message
+              : 'Terjadi kesalahan. Coba lagi.';
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          saving = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = widget.password
+        ? ['Kata sandi saat ini', 'Kata sandi baru', 'Konfirmasi kata sandi']
+        : ['Nama', 'Username', 'Email'];
+    return AlertDialog(
+      title: Text(widget.password ? 'Ubah Password' : 'Edit Profil'),
+      content: Form(
+        key: form,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < fields.length; i++)
+                TextFormField(
+                  controller: fields[i],
+                  obscureText: widget.password,
+                  enabled: !saving,
+                  decoration: InputDecoration(labelText: labels[i]),
+                  validator: (value) {
+                    if (value == null || value.trim().isEmpty) {
+                      return 'Wajib diisi';
+                    }
+                    if (widget.password && i == 1 && value.length < 8) {
+                      return 'Minimal 8 karakter';
+                    }
+                    if (widget.password && i == 2 && value != fields[1].text) {
+                      return 'Konfirmasi tidak cocok';
+                    }
+                    return null;
+                  },
+                ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: saving ? null : () => Navigator.pop(context),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          onPressed: saving ? null : save,
+          child: Text(saving ? 'Menyimpan...' : 'Simpan'),
+        ),
+      ],
     );
   }
 }

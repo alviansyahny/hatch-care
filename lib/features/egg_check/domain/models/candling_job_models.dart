@@ -20,19 +20,29 @@ class CaptureParams {
     this.gain = 0,
     this.quality = 6,
     this.settleMs = 250,
-  });
+  }) : useSavedSettings = false;
+
+  const CaptureParams.saved()
+    : exposure = 500,
+      gain = 0,
+      quality = 6,
+      settleMs = 250,
+      useSavedSettings = true;
 
   final int exposure;
   final int gain;
   final int quality;
   final int settleMs;
+  final bool useSavedSettings;
 
-  Map<String, dynamic> toJson() => {
-    'exposure': exposure,
-    'gain': gain,
-    'quality': quality,
-    'settle_ms': settleMs,
-  };
+  Map<String, dynamic> toJson() => useSavedSettings
+      ? {}
+      : {
+          'exposure': exposure,
+          'gain': gain,
+          'quality': quality,
+          'settle_ms': settleMs,
+        };
 }
 
 /// Satu tahapan hasil computer vision (citra base64).

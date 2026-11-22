@@ -5,13 +5,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:hatch_care/core/network/api_client.dart';
 import 'package:hatch_care/core/network/api_exception.dart';
+import 'package:hatch_care/features/auth/presentation/providers/auth_provider.dart';
 import 'package:hatch_care/features/egg_check/data/repositories/egg_check_repository_impl.dart';
 import 'package:hatch_care/features/egg_check/domain/models/candling_job_models.dart';
 import 'package:hatch_care/features/egg_check/domain/repositories/egg_check_repository.dart';
 
 /// Provider repository egg check — dibuat dari klien HTTP bersama.
 final eggCheckRepositoryProvider = Provider<EggCheckRepository>((ref) {
-  return EggCheckRepositoryImpl(ref.watch(apiClientProvider));
+  return EggCheckRepositoryImpl(
+    ref.watch(apiClientProvider),
+    ref.watch(authSessionProvider)?.token,
+  );
 });
 
 // ---------------------------------------------------------------------------

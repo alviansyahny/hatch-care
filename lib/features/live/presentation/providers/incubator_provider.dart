@@ -4,21 +4,24 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:hatch_care/core/network/api_client.dart';
-import 'package:hatch_care/core/network/api_exception.dart';
+import 'package:hatch_care/features/auth/presentation/providers/auth_provider.dart';
 import 'package:hatch_care/features/live/data/repositories/incubator_repository_impl.dart';
 import 'package:hatch_care/features/live/domain/models/incubator_models.dart';
 import 'package:hatch_care/features/live/domain/repositories/incubator_repository.dart';
 
 /// Provider repository inkubator — dibuat dari klien HTTP bersama.
 final incubatorRepositoryProvider = Provider<IncubatorRepository>((ref) {
-  return IncubatorRepositoryImpl(ref.watch(apiClientProvider));
+  return IncubatorRepositoryImpl(
+    ref.watch(apiClientProvider),
+    token: ref.watch(authSessionProvider)?.token,
+  );
 });
 
 // ---------------------------------------------------------------------------
-// Polling data terkini (20 detik)
+// Polling data terkini (2 detik)
 // ---------------------------------------------------------------------------
 
-/// State polling `GET /incubator/latest` tiap 20 detik.
+/// State polling `GET /incubator/latest` tiap 2 detik.
 ///
 /// - Timer berhenti saat layar ditutup (autoDispose) dan saat app di
 ///   background.
@@ -26,70 +29,84 @@ final incubatorRepositoryProvider = Provider<IncubatorRepository>((ref) {
 /// - Tick dilewati jika request sebelumnya belum selesai (tidak menumpuk).
 /// - Semua kegagalan dipetakan ke pesan Indonesia.
 class IncubatorLatestNotifier extends AsyncNotifier<IncubatorSnapshot> {
-  static const _pollInterval = Duration(seconds: 20);
+  static const _pollInterval = Duration(seconds: 2);
   static const _recaptureTimeout = Duration(seconds: 50);
   static const _recapturePollInterval = Duration(seconds: 2);
 
   Timer? _timer;
-  bool _inFlight = false;
+  Future<IncubatorSnapshot>? _inFlight;
   bool _recapturing = false;
   bool _disposed = false;
+  bool _foreground = true;
   AppLifecycleListener? _lifecycle;
 
   @override
   FutureOr<IncubatorSnapshot> build() {
     ref.onDispose(_stop);
+    final lifecycleState = WidgetsBinding.instance.lifecycleState;
+    _foreground =
+        lifecycleState == null || lifecycleState == AppLifecycleState.resumed;
     _lifecycle = AppLifecycleListener(
-      onResume: () => _resume(),
-      onShow: () => _resume(),
-      onPause: _stopTimer,
-      onHide: _stopTimer,
+      onStateChange: (state) {
+        final foreground = state == AppLifecycleState.resumed;
+        if (_foreground == foreground) return;
+        _foreground = foreground;
+        if (foreground) {
+          _startTimer();
+          if (!_recapturing) unawaited(_poll());
+        } else {
+          _stopTimer();
+        }
+      },
     );
+    _startTimer();
     return _fetch();
   }
 
   /// Fetch manual (tombol refresh / periksa ulang).
-  Future<void> refresh() => _fetch();
+  Future<void> refresh() async {
+    if (!_recapturing && !_disposed) await _fetch();
+  }
 
   /// Meminta capture baru lalu menunggu foto + hasil YOLO terbaru.
   ///
-  /// Return `true` bila foto baru sudah diterima server, `false` bila
-  /// perintah terkirim tetapi foto baru belum masuk sampai batas waktu.
-  Future<bool> recapture() async {
-    if (_disposed || _recapturing) return false;
+  /// Mengembalikan hasil permintaan ini, atau null jika belum dikonfirmasi.
+  Future<IncubatorCaptureResult?> recapture() async {
+    if (_disposed || _recapturing) return null;
     _recapturing = true;
     _stopTimer();
     ref.read(incubatorRecaptureProvider.notifier).set(true);
-    final previous = state.value;
-    final previousKey = _imageKey(previous?.image);
-    // Backend lama tidak mengirim status YOLO; jangan menunggu analisis.
-    final expectsDetection =
-        previous != null &&
-        (previous.detectionStatus != null || previous.detections.isNotEmpty);
-    var newImageReceived = false;
+    IncubatorCaptureResult? result;
     try {
-      await ref.read(incubatorRepositoryProvider).triggerCapture();
-      final deadline = DateTime.now().add(_recaptureTimeout);
-      while (DateTime.now().isBefore(deadline)) {
-        if (_disposed) return false;
-        await Future<void>.delayed(_recapturePollInterval);
-        if (_disposed) return false;
-        final snapshot = await ref
-            .read(incubatorRepositoryProvider)
-            .fetchLatest();
-        if (_disposed) return false;
-        if (_imageKey(snapshot.image) != previousKey) {
-          newImageReceived = true;
+      final pending = _inFlight;
+      if (pending != null) {
+        try {
+          await pending;
+        } catch (_) {
+          // A failed earlier refresh does not prevent a new capture.
         }
-        state = AsyncData(snapshot);
-        final analyzed =
-            snapshot.detectionStatus == 'success' ||
-            snapshot.detectionStatus == 'failed' ||
-            (snapshot.detectionStatus == null &&
-                (!expectsDetection || snapshot.detections.isNotEmpty));
-        if (newImageReceived && analyzed) return true;
       }
-      return newImageReceived;
+      if (_disposed) return null;
+      final repo = ref.read(incubatorRepositoryProvider);
+      final commandId = await repo.triggerCapture();
+      final stopwatch = Stopwatch()..start();
+      while (!_disposed && stopwatch.elapsed < _recaptureTimeout) {
+        await Future<void>.delayed(_recapturePollInterval);
+        if (_disposed) return null;
+        if (!_foreground) continue;
+        final snapshot = await repo.fetchLatest(captureCommandId: commandId);
+        if (_disposed) return null;
+        state = AsyncData(snapshot);
+        final candidate = snapshot.captureResult;
+        if (candidate?.commandId == commandId) {
+          result = candidate;
+          if (result!.status == 'failed' ||
+              result.detectionStatus != 'pending') {
+            return result;
+          }
+        }
+      }
+      return result;
     } finally {
       _recapturing = false;
       if (!_disposed) {
@@ -99,21 +116,18 @@ class IncubatorLatestNotifier extends AsyncNotifier<IncubatorSnapshot> {
     }
   }
 
-  String? _imageKey(IncubatorImage? image) {
-    if (image == null || image.isEmpty) return null;
-    return image.isNetwork ? image.networkUrl : image.base64Data;
-  }
-
-  Future<void> _resume() async {
-    await _fetch();
-    _startTimer();
-  }
-
-  Future<IncubatorSnapshot> _fetch() async {
-    if (_inFlight) {
-      return state.value ?? const IncubatorSnapshot.empty();
+  Future<void> _poll() async {
+    if (_disposed || !_foreground || _recapturing || _inFlight != null) return;
+    try {
+      await _fetch();
+    } catch (_) {
+      // _fetch publishes the error; the next tick retries.
     }
-    _inFlight = true;
+  }
+
+  Future<IncubatorSnapshot> _fetch() => _inFlight ??= _fetchOnce();
+
+  Future<IncubatorSnapshot> _fetchOnce() async {
     try {
       final snapshot = await ref
           .read(incubatorRepositoryProvider)
@@ -122,16 +136,17 @@ class IncubatorLatestNotifier extends AsyncNotifier<IncubatorSnapshot> {
         state = AsyncData(snapshot);
       }
       return snapshot;
-    } on ApiException catch (e) {
-      state = AsyncError(e, StackTrace.current);
+    } catch (e, stack) {
+      if (!_disposed) state = AsyncError(e, stack);
       rethrow;
     } finally {
-      _inFlight = false;
+      _inFlight = null;
     }
   }
 
   void _startTimer() {
-    _timer ??= Timer.periodic(_pollInterval, (_) => _fetch());
+    if (_disposed || !_foreground || _recapturing) return;
+    _timer ??= Timer.periodic(_pollInterval, (_) => unawaited(_poll()));
   }
 
   void _stopTimer() {

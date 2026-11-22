@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import 'package:hatch_care/core/constants/app_colors.dart';
 import 'package:hatch_care/features/live/domain/models/incubator_models.dart';
 import 'package:hatch_care/features/live/presentation/providers/incubator_provider.dart';
+import 'package:hatch_care/features/live/presentation/providers/sensor_mqtt_provider.dart';
 
 /// Halaman Dashboard HATCH-CARE sesuai tampilan dan tata letak versi tim backend.
 ///
@@ -18,24 +19,12 @@ class DashboardPage extends ConsumerStatefulWidget {
 }
 
 class _DashboardPageState extends ConsumerState<DashboardPage> {
-  late DateTime lastUpdate;
+  bool _resumingMotor = false;
+  String? _motorMessage;
 
   final Color navy = const Color(0xFF0D3158);
   final Color blue = const Color(0xFF315F9B);
   final Color yellow = const Color(0xFFFFDF72);
-
-  @override
-  void initState() {
-    super.initState();
-    lastUpdate = DateTime.now();
-  }
-
-  String get updateTime {
-    final hour = lastUpdate.hour.toString().padLeft(2, '0');
-    final minute = lastUpdate.minute.toString().padLeft(2, '0');
-    final second = lastUpdate.second.toString().padLeft(2, '0');
-    return '$hour:$minute:$second';
-  }
 
   void showFeature(String feature) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -46,39 +35,23 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     );
   }
 
-  /// Titik grafik dari riwayat tangkapan (1 jam terakhir).
-  /// Suhu dinormalisasi dari rentang 36–39 °C, kelembapan dari 0–100%.
-  List<List<double>>? _buildChartPoints(IncubatorSnapshot snapshot) {
-    final entries = snapshot.history;
-    if (entries.length < 2) return null;
-    final points = <List<double>>[];
-    for (final entry in entries) {
-      final temp = entry.temperature;
-      final hum = entry.humidity;
-      if (temp == null || hum == null) continue;
-      points.add([
-        ((temp - 36) / 3).clamp(0.0, 1.0),
-        (hum / 100).clamp(0.0, 1.0),
-      ]);
-    }
-    if (points.length < 2) return null;
-    return points.reversed.toList();
-  }
-
   @override
   Widget build(BuildContext context) {
     final asyncSnapshot = ref.watch(incubatorLatestProvider);
     final snapshot = asyncSnapshot.value ?? const IncubatorSnapshot.empty();
+    final sensor = ref.watch(sensorMqttProvider).value;
 
-    final lastData = snapshot.lastCaptureAt;
-    if (lastData != null && lastData.isAfter(lastUpdate)) {
-      lastUpdate = lastData;
-    }
-    final temperatureText = snapshot.temperature != null
-        ? '${snapshot.temperature!.toStringAsFixed(1)}°C'
+    final temperature = snapshot.temperature;
+    final humidity = snapshot.humidity;
+    final sensorAt = snapshot.lastSensorAt;
+    final updateTime = sensorAt == null
+        ? null
+        : TimeOfDay.fromDateTime(sensorAt).format(context);
+    final temperatureText = temperature != null
+        ? '${temperature.toStringAsFixed(1)}°C'
         : '--';
-    final humidityText = snapshot.humidity != null
-        ? '${snapshot.humidity!.toStringAsFixed(0)}%'
+    final humidityText = humidity != null
+        ? '${humidity.toStringAsFixed(0)}%'
         : '--';
     final isConnected = snapshot.online;
 
@@ -144,6 +117,141 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               ),
 
               const SizedBox(height: 20),
+
+              if (snapshot.crackAlerts.isNotEmpty ||
+                  snapshot.motorPaused == true ||
+                  _motorMessage != null) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF3D7),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Peringatan telur retak',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF743C00),
+                          fontSize: 16,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      if (snapshot.crackAlerts.isNotEmpty)
+                        Text(
+                          '${snapshot.crackAlerts.length} telur terdeteksi retak dengan confidence di atas ${snapshot.crackConfidencePercent}%. Periksa dan pindahkan telur yang retak, lalu periksa ulang.',
+                        ),
+                      const SizedBox(height: 8),
+                      Text(
+                        !snapshot.online
+                            ? 'Status motor tidak dapat dipastikan saat inkubator terputus.'
+                            : switch (snapshot.motorPaused) {
+                                true => 'Telemetri: rotasi motor dijeda.',
+                                false =>
+                                  'Telemetri: jeda rotasi motor tidak aktif.',
+                                null => 'Telemetri jeda motor belum tersedia.',
+                              },
+                      ),
+                      if (_motorMessage != null) Text(_motorMessage!),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton(
+                            onPressed: ref.watch(incubatorRecaptureProvider)
+                                ? null
+                                : () async {
+                                    try {
+                                      final result = await ref
+                                          .read(
+                                            incubatorLatestProvider.notifier,
+                                          )
+                                          .recapture();
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          SnackBar(
+                                            content: Text(switch (result
+                                                ?.status) {
+                                              'received' =>
+                                                'Foto baru diterima. Periksa hasil analisis.',
+                                              'failed' =>
+                                                'Perangkat gagal mengambil atau mengunggah foto.',
+                                              _ =>
+                                                'Perangkat belum mengonfirmasi hasil foto.',
+                                            }),
+                                          ),
+                                        );
+                                      }
+                                    } catch (_) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'Pemeriksaan ulang gagal. Coba lagi.',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    }
+                                  },
+                            child: Text(
+                              ref.watch(incubatorRecaptureProvider)
+                                  ? 'Memeriksa...'
+                                  : 'Periksa ulang',
+                            ),
+                          ),
+                          FilledButton(
+                            onPressed: _resumingMotor
+                                ? null
+                                : () async {
+                                    setState(() {
+                                      _resumingMotor = true;
+                                      _motorMessage = null;
+                                    });
+                                    try {
+                                      await ref
+                                          .read(incubatorRepositoryProvider)
+                                          .resumeMotor();
+                                      if (mounted) {
+                                        setState(
+                                          () => _motorMessage =
+                                              'Perintah melanjutkan dikirim. Tunggu telemetri perangkat untuk konfirmasi.',
+                                        );
+                                      }
+                                    } catch (_) {
+                                      if (mounted) {
+                                        setState(
+                                          () => _motorMessage =
+                                              'Perintah gagal dikirim. Coba lagi.',
+                                        );
+                                      }
+                                    } finally {
+                                      if (mounted) {
+                                        setState(() => _resumingMotor = false);
+                                      }
+                                    }
+                                  },
+                            child: Text(
+                              _resumingMotor
+                                  ? 'Mengirim...'
+                                  : 'Lanjutkan motor',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+              ],
 
               // STATUS INKUBATOR
               Container(
@@ -234,46 +342,6 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                         height: 1.5,
                       ),
                     ),
-                    const SizedBox(height: 17),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '▣ Hari ke-11 dari 21',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: yellow,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            'Fase Vaskularisasi',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Color(0xFF9BB8E2),
-                              fontSize: 9,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: const LinearProgressIndicator(
-                        value: 11 / 21,
-                        minHeight: 8,
-                        backgroundColor: Color(0xFF40536A),
-                        valueColor: AlwaysStoppedAnimation(Color(0xFFFFDF72)),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -299,7 +367,9 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               ),
               const SizedBox(height: 5),
               Text(
-                'Pembacaan sensor terakhir: $updateTime',
+                updateTime == null
+                    ? 'Bacaan sensor terbaru belum tersedia'
+                    : 'Pembacaan sensor terakhir: $updateTime',
                 style: const TextStyle(color: Color(0xFF8493A9), fontSize: 10),
               ),
               const SizedBox(height: 12),
@@ -342,162 +412,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
               const SizedBox(height: 22),
 
-              // GRAFIK
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(17),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Kondisi Inkubator',
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF17395F),
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: () => showFeature('Detail grafik'),
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 32,
-                            minHeight: 32,
-                          ),
-                          icon: const Icon(
-                            Icons.more_vert,
-                            color: AppColors.textSlate,
-                            size: 22,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 10,
-                              height: 4,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF5277AC),
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            const Text(
-                              'Suhu (°C)',
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: Colors.blueGrey,
-                              ),
-                            ),
-                          ],
-                        ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 10,
-                              height: 4,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE5C34E),
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            const Text(
-                              'Kelembapan (%)',
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: Colors.blueGrey,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 15),
-                    SizedBox(
-                      height: 115,
-                      width: double.infinity,
-                      child: CustomPaint(
-                        painter: MonitoringChartPainter(
-                          points: _buildChartPoints(snapshot),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: const [
-                          Text(
-                            '00:00',
-                            style: TextStyle(
-                              fontSize: 9,
-                              color: Colors.blueGrey,
-                            ),
-                          ),
-                          SizedBox(width: 16),
-                          Text(
-                            '04:00',
-                            style: TextStyle(
-                              fontSize: 9,
-                              color: Colors.blueGrey,
-                            ),
-                          ),
-                          SizedBox(width: 16),
-                          Text(
-                            '08:00',
-                            style: TextStyle(
-                              fontSize: 9,
-                              color: Colors.blueGrey,
-                            ),
-                          ),
-                          SizedBox(width: 16),
-                          Text(
-                            '12:00',
-                            style: TextStyle(
-                              fontSize: 9,
-                              color: Colors.blueGrey,
-                            ),
-                          ),
-                          SizedBox(width: 16),
-                          Text(
-                            '16:00',
-                            style: TextStyle(
-                              fontSize: 9,
-                              color: Colors.blueGrey,
-                            ),
-                          ),
-                          SizedBox(width: 16),
-                          Text(
-                            'Sekarang',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF17395F),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              _SensorHistoryChart(history: sensor?.history ?? const []),
 
               const SizedBox(height: 20),
 
@@ -517,18 +432,22 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                   const SizedBox(width: 9),
                   Expanded(
                     child: eggStat(
-                      icon: Icons.egg_alt,
-                      title: 'Fertil',
-                      count: '--',
+                      image: 'assets/images/egg_736313.png',
+                      title: 'Utuh',
+                      count: snapshot.detectionStatus == 'success'
+                          ? '${snapshot.detections.where((d) => d.label.trim().toLowerCase() == 'utuh').length}'
+                          : '--',
                       color: const Color(0xFFFFF0B5),
                     ),
                   ),
                   const SizedBox(width: 9),
                   Expanded(
                     child: eggStat(
-                      icon: Icons.egg_outlined,
-                      title: 'Infertil',
-                      count: '--',
+                      image: 'assets/images/cracked-egg_18041325.png',
+                      title: 'Retak',
+                      count: snapshot.detectionStatus == 'success'
+                          ? '${snapshot.crackedEggCount}'
+                          : '--',
                       color: const Color(0xFFDCE8FF),
                     ),
                   ),
@@ -559,9 +478,9 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               featureTile(
                 icon: Icons.tune,
                 title: 'Remote Control',
-                subtitle: 'Atur aktuator pemanas, kipas, & rotasi rak otomatis',
+                subtitle: 'Atur kamera candling, lampu, dan motor',
                 tag: 'PID Relay',
-                onTap: () => showFeature('Remote Control'),
+                onTap: () => context.push('/remote-control'),
               ),
               const SizedBox(height: 9),
               featureTile(
@@ -637,7 +556,8 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
   // EGG STATISTIC
   Widget eggStat({
-    required IconData icon,
+    IconData? icon,
+    String? image,
     required String title,
     required String count,
     required Color color,
@@ -654,7 +574,14 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
           CircleAvatar(
             radius: 14,
             backgroundColor: color,
-            child: Icon(icon, size: 15, color: navy),
+            child: image == null
+                ? Icon(icon, size: 15, color: navy)
+                : Image.asset(
+                    image,
+                    width: 18,
+                    height: 18,
+                    excludeFromSemantics: true,
+                  ),
           ),
           const SizedBox(height: 8),
           FittedBox(
@@ -765,119 +692,510 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   }
 }
 
-// CUSTOM GRAFIK MONITORING
-class MonitoringChartPainter extends CustomPainter {
-  MonitoringChartPainter({this.points});
+class _SensorHistoryChart extends StatelessWidget {
+  const _SensorHistoryChart({required this.history});
 
-  /// Titik tren nyata (nilai ternormalisasi 0.0–1.0): [suhu, kelembapan].
-  /// null / < 2 titik → memakai garis bawaan agar tampilan tidak berubah.
-  final List<List<double>>? points;
+  final List<IncubatorHistoryEntry> history;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final gridPaint = Paint()
-      ..color = const Color(0xFFE9EDF3)
-      ..strokeWidth = 0.7;
-
-    for (int i = 0; i < 4; i++) {
-      final y = i * size.height / 3;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
-    }
-
-    final tempPaint = Paint()
-      ..color = const Color(0xFF5277AC)
-      ..strokeWidth = 2
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    final humidityPaint = Paint()
-      ..color = const Color(0xFFE2C34E)
-      ..strokeWidth = 2
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    final tempPoints = [
-      0.38,
-      0.40,
-      0.34,
-      0.29,
-      0.34,
-      0.42,
-      0.39,
-      0.30,
-      0.26,
-      0.36,
-      0.44,
-      0.34,
-    ];
-
-    final humidityPoints = [
-      0.70,
-      0.65,
-      0.67,
-      0.61,
-      0.49,
-      0.55,
-      0.69,
-      0.72,
-      0.61,
-      0.44,
-      0.51,
-      0.60,
-    ];
-
-    final realPoints = points;
-    final useReal = realPoints != null && realPoints.length >= 2;
-    final tempSeries = useReal
-        ? realPoints.map((p) => p[0]).toList()
-        : tempPoints;
-    final humSeries = useReal
-        ? realPoints.map((p) => p[1]).toList()
-        : humidityPoints;
-
-    final tempPath = Path();
-    final humidityPath = Path();
-
-    for (int i = 0; i < tempSeries.length; i++) {
-      final x = i * size.width / (tempSeries.length - 1);
-      final y1 = tempSeries[i] * size.height;
-      final y2 = humSeries[i] * size.height;
-
-      if (i == 0) {
-        tempPath.moveTo(x, y1);
-        humidityPath.moveTo(x, y2);
-      } else {
-        tempPath.lineTo(x, y1);
-        humidityPath.lineTo(x, y2);
-      }
-    }
-
-    canvas.drawPath(tempPath, tempPaint);
-    canvas.drawPath(humidityPath, humidityPaint);
-
-    canvas.drawCircle(
-      Offset(size.width, tempSeries.last * size.height),
-      3.5,
-      Paint()..color = const Color(0xFF17395F),
+  Widget build(BuildContext context) {
+    final entries = history.where((entry) => entry.capturedAt != null).toList()
+      ..sort((a, b) => a.capturedAt!.compareTo(b.capturedAt!));
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Riwayat kondisi inkubator',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF17395F),
+                      ),
+                    ),
+                    SizedBox(height: 3),
+                    Text(
+                      'Pembacaan MQTT selama Dashboard terbuka (hingga 1 jam)',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                    ),
+                  ],
+                ),
+              ),
+              if (entries.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEEF4FB),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    '${entries.length} titik',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF315F9B),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 16),
+          _SensorSeriesPanel(
+            entries: entries,
+            label: 'Suhu',
+            unit: '°C',
+            icon: Icons.thermostat,
+            color: const Color(0xFF315F9B),
+            targetMin: 37.0,
+            targetMax: 38.0,
+            valueOf: (e) => e.temperature,
+          ),
+          const SizedBox(height: 14),
+          _SensorSeriesPanel(
+            entries: entries,
+            label: 'Kelembapan',
+            unit: '%',
+            icon: Icons.water_drop_outlined,
+            color: const Color(0xFF8A5C00),
+            targetMin: 55.0,
+            targetMax: 65.0,
+            valueOf: (e) => e.humidity,
+          ),
+        ],
+      ),
     );
+  }
+}
 
-    canvas.drawCircle(
-      Offset(size.width, humSeries.last * size.height),
-      3.5,
-      Paint()..color = const Color(0xFFE2C34F),
-    );
+class _SensorSeriesPanel extends StatelessWidget {
+  const _SensorSeriesPanel({
+    required this.entries,
+    required this.label,
+    required this.unit,
+    required this.icon,
+    required this.color,
+    required this.targetMin,
+    required this.targetMax,
+    required this.valueOf,
+  });
+
+  final List<IncubatorHistoryEntry> entries;
+  final String label;
+  final String unit;
+  final IconData icon;
+  final Color color;
+  final double targetMin;
+  final double targetMax;
+  final double? Function(IncubatorHistoryEntry) valueOf;
+
+  String _formatNumber(double value) =>
+      value.toStringAsFixed(unit == '%' ? 0 : 1);
+
+  String _formatTime(DateTime date, {bool includeSeconds = false}) {
+    final local = date.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    if (!includeSeconds) return '$hh:$mm';
+    final ss = local.second.toString().padLeft(2, '0');
+    return '$hh:$mm:$ss';
   }
 
   @override
-  bool shouldRepaint(covariant MonitoringChartPainter oldDelegate) {
-    final old = oldDelegate.points;
-    final current = points;
-    if (old == null && current == null) return false;
-    if (old == null || current == null) return true;
-    if (old.length != current.length) return true;
-    for (int i = 0; i < current.length; i++) {
-      if (old[i][0] != current[i][0] || old[i][1] != current[i][1]) return true;
-    }
-    return false;
+  Widget build(BuildContext context) {
+    final available = entries
+        .where((e) => valueOf(e)?.isFinite ?? false)
+        .toList();
+    final hasSeries =
+        available.length >= 2 &&
+        available.first.capturedAt != available.last.capturedAt;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE6EDF5)),
+      ),
+      child: hasSeries ? _buildChart(available) : _buildWaiting(available),
+    );
+  }
+
+  Widget _buildWaiting(List<IncubatorHistoryEntry> available) {
+    final singleValue = available.isNotEmpty ? valueOf(available.last) : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ),
+            if (singleValue != null)
+              Text(
+                '${_formatNumber(singleValue)}$unit',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.show_chart, size: 18, color: Color(0xFF475569)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  singleValue == null
+                      ? 'Menunggu sedikitnya dua pembacaan pada waktu berbeda.'
+                      : '1 pembacaan diterima (${_formatNumber(singleValue)}$unit). Menunggu titik berikutnya.',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF475569),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildChart(List<IncubatorHistoryEntry> available) {
+    final values = available.map((e) => valueOf(e)!).toList();
+    final low = values.reduce((a, b) => a < b ? a : b);
+    final high = values.reduce((a, b) => a > b ? a : b);
+    final latest = values.last;
+    final inTarget = latest >= targetMin && latest <= targetMax;
+
+    // Beri ruang vertikal cukup agar garis tidak menempel tepi atas/bawah.
+    final span = (high - low).abs();
+    final pad = (span < 1.0 ? 1.0 : span * 0.25);
+    final minY = low - pad;
+    final maxY = high + pad;
+    final yInterval = (maxY - minY) / 2;
+
+    final start = available.first.capturedAt!;
+    final end = available.last.capturedAt!;
+    final duration = end.difference(start).inMilliseconds.toDouble();
+    final showSeconds = end.difference(start).inMinutes < 2;
+
+    final spots = available
+        .map(
+          (e) => FlSpot(
+            e.capturedAt!.difference(start).inMilliseconds.toDouble(),
+            valueOf(e)!,
+          ),
+        )
+        .toList();
+
+    // Pita zona ideal hanya digambar jika beririsan dengan rentang sumbu Y.
+    final bandStart = targetMin.clamp(minY, maxY);
+    final bandEnd = targetMax.clamp(minY, maxY);
+    final hasTargetBand = bandEnd > bandStart;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Baris atas: nama metrik + nilai terakhir
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '${_formatNumber(latest)}$unit',
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF17395F),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        // Ringkasan Min/Maks & Target ideal
+        Wrap(
+          spacing: 10,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              'Min ${_formatNumber(low)} · Maks ${_formatNumber(high)}$unit',
+              style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+            ),
+            Text(
+              'Target ${_formatNumber(targetMin)}–${_formatNumber(targetMax)}$unit${inTarget ? ' (Ideal)' : ''}',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: inTarget ? FontWeight.w600 : FontWeight.normal,
+                color: inTarget
+                    ? const Color(0xFF1B6F40)
+                    : const Color(0xFF475569),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 136,
+          child: LineChart(
+            LineChartData(
+              minX: 0,
+              maxX: duration,
+              minY: minY,
+              maxY: maxY,
+              clipData: const FlClipData.all(),
+              rangeAnnotations: hasTargetBand
+                  ? RangeAnnotations(
+                      horizontalRangeAnnotations: [
+                        HorizontalRangeAnnotation(
+                          y1: bandStart,
+                          y2: bandEnd,
+                          color: const Color(0xFF10B981).withValues(alpha: 0.1),
+                        ),
+                      ],
+                    )
+                  : null,
+              titlesData: FlTitlesData(
+                topTitles: const AxisTitles(
+                  sideTitles: SideTitles(showTitles: false),
+                ),
+                rightTitles: const AxisTitles(
+                  sideTitles: SideTitles(showTitles: false),
+                ),
+                bottomTitles: const AxisTitles(
+                  sideTitles: SideTitles(showTitles: false),
+                ),
+                leftTitles: AxisTitles(
+                  sideTitles: SideTitles(
+                    showTitles: true,
+                    reservedSize: 40,
+                    interval: yInterval,
+                    getTitlesWidget: (value, meta) {
+                      final isEdgeOrMid =
+                          (value - minY).abs() < yInterval * 0.15 ||
+                          (value - maxY).abs() < yInterval * 0.15 ||
+                          (value - (minY + yInterval)).abs() < yInterval * 0.15;
+                      if (!isEdgeOrMid) return const SizedBox.shrink();
+                      return SideTitleWidget(
+                        meta: meta,
+                        space: 6,
+                        child: Text(
+                          _formatNumber(value),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Color(0xFF475569),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              borderData: FlBorderData(
+                show: true,
+                border: const Border(
+                  bottom: BorderSide(color: Color(0xFFD5E0EC)),
+                ),
+              ),
+              gridData: FlGridData(
+                show: true,
+                drawVerticalLine: false,
+                horizontalInterval: yInterval,
+                getDrawingHorizontalLine: (_) => const FlLine(
+                  color: Color(0xFFDCE4EE),
+                  strokeWidth: 1,
+                  dashArray: [4, 4],
+                ),
+              ),
+              lineTouchData: LineTouchData(
+                handleBuiltInTouches: true,
+                getTouchedSpotIndicator: (barData, spotIndexes) => spotIndexes
+                    .map(
+                      (_) => TouchedSpotIndicatorData(
+                        FlLine(
+                          color: color.withValues(alpha: 0.5),
+                          strokeWidth: 1.5,
+                          dashArray: [3, 3],
+                        ),
+                        FlDotData(
+                          show: true,
+                          getDotPainter: (_, _, _, _) => FlDotCirclePainter(
+                            radius: 5,
+                            color: Colors.white,
+                            strokeWidth: 2.5,
+                            strokeColor: color,
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                touchTooltipData: LineTouchTooltipData(
+                  fitInsideHorizontally: true,
+                  fitInsideVertically: true,
+                  tooltipBorderRadius: BorderRadius.circular(8),
+                  getTooltipColor: (_) => const Color(0xFF0D3158),
+                  getTooltipItems: (spots) => spots
+                      .map(
+                        (spot) => LineTooltipItem(
+                          '${_formatTime(start.add(Duration(milliseconds: spot.x.round())), includeSeconds: showSeconds)}\n${_formatNumber(spot.y)}$unit',
+                          const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ),
+              lineBarsData: [
+                LineChartBarData(
+                  spots: spots,
+                  color: color,
+                  barWidth: 2.5,
+                  isStrokeCapRound: true,
+                  isCurved: true,
+                  curveSmoothness: 0.25,
+                  preventCurveOverShooting: true,
+                  belowBarData: BarAreaData(
+                    show: true,
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        color.withValues(alpha: 0.18),
+                        color.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                  dotData: FlDotData(
+                    show: true,
+                    checkToShowDot: (spot, barData) =>
+                        available.length <= 8 || spot == barData.spots.last,
+                    getDotPainter: (spot, _, barData, _) {
+                      final isLast = spot == barData.spots.last;
+                      return FlDotCirclePainter(
+                        radius: isLast ? 4 : 2.5,
+                        color: isLast ? Colors.white : color,
+                        strokeWidth: isLast ? 2.5 : 0,
+                        strokeColor: color,
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Padding(
+          padding: const EdgeInsets.only(left: 40),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _formatTime(start, includeSeconds: showSeconds),
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: Color(0xFF475569),
+                    ),
+                  ),
+                ),
+              ),
+              if (available.length >= 3 && !showSeconds) ...[
+                const SizedBox(width: 6),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      _formatTime(
+                        start.add(
+                          Duration(milliseconds: (duration / 2).round()),
+                        ),
+                      ),
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 6),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    _formatTime(end, includeSeconds: showSeconds),
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: Color(0xFF475569),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }

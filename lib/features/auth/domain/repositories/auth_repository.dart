@@ -19,6 +19,20 @@ abstract interface class AuthRepository {
   /// Mengambil data pengguna berdasarkan token.
   Future<AuthUser> me({required String token});
 
+  Future<AuthUser> updateProfile({
+    required String token,
+    required String name,
+    required String username,
+    required String email,
+  });
+
+  Future<void> updatePassword({
+    required String token,
+    required String currentPassword,
+    required String password,
+    required String confirmation,
+  });
+
   /// Menghapus (mencabut) token pada server.
   Future<void> logout({required String token});
 }

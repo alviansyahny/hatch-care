@@ -7,6 +7,8 @@ import 'package:hatch_care/core/constants/app_spacing.dart';
 import 'package:hatch_care/core/network/api_exception.dart';
 import 'package:hatch_care/features/auth/domain/models/auth_models.dart';
 import 'package:hatch_care/features/auth/presentation/providers/auth_provider.dart';
+import 'package:hatch_care/features/notification/data/notification_api.dart';
+import 'package:hatch_care/features/notification/presentation/services/push_notification_service.dart';
 
 /// Halaman Setting / Profil pengguna.
 ///
@@ -199,7 +201,7 @@ class SettingPage extends ConsumerWidget {
                     _buildSettingItem(
                       icon: Icons.notifications_none_outlined,
                       title: 'Notifikasi',
-                      subtitle: 'Alert deviasi suhu ±0.5°C & alarm',
+                      subtitle: 'Alert telur retak, suhu & status perangkat',
                       badge: 'Aktif',
                       onTap: () {
                         context.push('/notifications');
@@ -233,6 +235,12 @@ class SettingPage extends ConsumerWidget {
                   onPressed: () async {
                     try {
                       if (session != null) {
+                        await ref
+                            .read(pushNotificationServiceProvider)
+                            .unregisterToken(
+                              session.token,
+                              ref.read(notificationApiProvider),
+                            );
                         await ref
                             .read(authRepositoryProvider)
                             .logout(token: session.token);

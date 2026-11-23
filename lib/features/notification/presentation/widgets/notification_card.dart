@@ -160,8 +160,12 @@ class NotificationCard extends StatelessWidget {
           height: 32,
           child: ElevatedButton(
             onPressed: () {
-              // Navigasi ke Egg Check atau Live atau Dashboard
-              context.push('/home/live');
+              final target = item.route ?? '/home/live';
+              if (target == '/home' || target.startsWith('/home/')) {
+                context.go(target);
+              } else {
+                context.push(target);
+              }
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.tertiary,
@@ -184,7 +188,12 @@ class NotificationCard extends StatelessWidget {
           height: 32,
           child: OutlinedButton(
             onPressed: () {
-              context.push('/home/egg-check');
+              final target = item.route ?? '/home';
+              if (target == '/home' || target.startsWith('/home/')) {
+                context.go(target);
+              } else {
+                context.push(target);
+              }
             },
             style: OutlinedButton.styleFrom(
               foregroundColor: AppColors.primary,

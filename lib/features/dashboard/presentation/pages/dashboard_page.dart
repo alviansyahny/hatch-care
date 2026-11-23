@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:hatch_care/features/live/domain/models/incubator_models.dart';
 import 'package:hatch_care/features/live/presentation/providers/incubator_provider.dart';
 import 'package:hatch_care/features/live/presentation/providers/sensor_mqtt_provider.dart';
+import 'package:hatch_care/features/notification/presentation/providers/notification_provider.dart';
 
 /// Halaman Dashboard HATCH-CARE sesuai tampilan dan tata letak versi tim backend.
 ///
@@ -39,6 +40,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final asyncSnapshot = ref.watch(incubatorLatestProvider);
     final snapshot = asyncSnapshot.value ?? const IncubatorSnapshot.empty();
     final sensor = ref.watch(sensorMqttProvider).value;
+    final unreadCount = ref.watch(unreadNotificationCountProvider);
 
     final temperature = snapshot.temperature;
     final humidity = snapshot.humidity;
@@ -101,13 +103,50 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                     child: InkWell(
                       borderRadius: BorderRadius.circular(14),
                       onTap: () => context.push('/notifications'),
-                      child: const SizedBox(
+                      child: SizedBox(
                         width: 44,
                         height: 44,
-                        child: Icon(
-                          Icons.notifications_none_rounded,
-                          color: Color(0xFF0D3158),
-                          size: 22,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.center,
+                          children: [
+                            const Icon(
+                              Icons.notifications_none_rounded,
+                              color: Color(0xFF0D3158),
+                              size: 22,
+                            ),
+                            if (unreadCount > 0)
+                              Positioned(
+                                top: 5,
+                                right: 5,
+                                child: Container(
+                                  constraints: const BoxConstraints(
+                                    minWidth: 16,
+                                    minHeight: 16,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFFDC2626),
+                                    shape: BoxShape.rectangle,
+                                    borderRadius: BorderRadius.all(
+                                      Radius.circular(8),
+                                    ),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    unreadCount > 9 ? '9+' : '$unreadCount',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ),

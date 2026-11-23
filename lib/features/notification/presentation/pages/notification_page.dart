@@ -1,62 +1,56 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import 'package:hatch_care/core/constants/app_colors.dart';
 import 'package:hatch_care/core/constants/app_spacing.dart';
+import 'package:hatch_care/core/network/api_exception.dart';
 import 'package:hatch_care/features/notification/domain/models/notification_item.dart';
+import 'package:hatch_care/features/notification/presentation/providers/notification_provider.dart';
 import 'package:hatch_care/features/notification/presentation/widgets/notification_card.dart';
 
 /// Halaman Notifikasi HATCH-CARE.
 ///
-/// Menampilkan daftar peringatan dan informasi operasional inkubator.
-class NotificationPage extends StatelessWidget {
+/// Menampilkan daftar peringatan dan informasi operasional inkubator secara
+/// realtime dari server (telur retak, suhu keluar batas, status perangkat).
+class NotificationPage extends ConsumerStatefulWidget {
   const NotificationPage({super.key});
 
-  static const List<NotificationItem> dummyNotifications = [
-    NotificationItem(
-      id: 'notif_1',
-      title: 'Suhu Inkubator',
-      message:
-          'Suhu terdeteksi mencapai 38.8°C (batas atas 38.0°C). Sistem kipas otomatis diaktifkan untuk pendinginan.',
-      time: '5 menit yang lalu',
-      icon: Icons.device_thermostat,
-      iconColor: Color(0xFFB45309),
-      iconBgColor: Color(0xFFFEF3C7),
-      borderColor: Color(0xFFFDE68A),
-      actionLabel: 'Cek Inkubator',
-      actionStyle: NotificationActionStyle.filled,
-    ),
-    NotificationItem(
-      id: 'notif_2',
-      title: 'Kelembapan Ruang Telur Menurun',
-      category: 'Kelembapan',
-      categorySubtitle: 'Ruang Telur A',
-      message:
-          'Kelembapan saat ini 48% RH (target ideal 55-60% RH). Pastikan baki penampung air terisi penuh.',
-      time: '28 menit yang lalu',
-      icon: Icons.water_drop_outlined,
-      iconColor: AppColors.primary,
-      iconBgColor: Color(0xFFE2EAF8),
-      borderColor: Color(0xFFE2E8F0),
-      actionLabel: 'Periksa Baki',
-      actionStyle: NotificationActionStyle.outlined,
-    ),
-    NotificationItem(
-      id: 'notif_3',
-      title: 'Sistem',
-      message:
-          'Sinkronisasi sensor telemetri real-time berhasil dipulihkan secara normal.',
-      time: 'Kemarin, 14:20',
-      icon: Icons.sensors,
-      iconColor: AppColors.primary,
-      iconBgColor: Color(0xFFE8EEF7),
-      borderColor: Color(0xFFE2E8F0),
-      statusLabel: 'Selesai',
-      actionStyle: NotificationActionStyle.statusOnly,
-    ),
-  ];
+  @override
+  ConsumerState<NotificationPage> createState() => _NotificationPageState();
+}
+
+class _NotificationPageState extends ConsumerState<NotificationPage> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(ref.read(notificationsProvider.notifier).refresh(silent: true));
+    });
+  }
+
+  void _markVisibleSeen(List<NotificationItem> items) {
+    if (items.isEmpty) return;
+    var maxId = 0;
+    for (final item in items) {
+      if (item.numericId > maxId) maxId = item.numericId;
+    }
+    if (maxId <= 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        ref.read(lastSeenNotificationIdProvider.notifier).markSeenUpTo(maxId),
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final asyncItems = ref.watch(notificationsProvider);
+
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
@@ -81,15 +75,98 @@ class NotificationPage extends StatelessWidget {
           ),
         ),
       ),
-      body: ListView.separated(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.lg,
-          vertical: AppSpacing.lg,
-        ),
-        itemCount: dummyNotifications.length,
-        separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.md),
-        itemBuilder: (context, index) {
-          return NotificationCard(item: dummyNotifications[index]);
+      body: asyncItems.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, _) {
+          final message = error is ApiException
+              ? error.message
+              : 'Gagal memuat notifikasi.';
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.notifications_off_outlined,
+                    size: 48,
+                    color: AppColors.textMuted,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    message,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: AppColors.textSubtle),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  FilledButton(
+                    onPressed: () =>
+                        ref.read(notificationsProvider.notifier).refresh(),
+                    child: const Text('Coba Lagi'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+        data: (items) {
+          _markVisibleSeen(items);
+          if (items.isEmpty) {
+            return RefreshIndicator(
+              onRefresh: () =>
+                  ref.read(notificationsProvider.notifier).refresh(),
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: 96,
+                ),
+                children: const [
+                  Icon(
+                    Icons.notifications_none_rounded,
+                    size: 56,
+                    color: AppColors.textMuted,
+                  ),
+                  SizedBox(height: AppSpacing.md),
+                  Text(
+                    'Belum ada notifikasi',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  SizedBox(height: AppSpacing.xs),
+                  Text(
+                    'Peringatan telur retak, suhu di luar batas, dan status perangkat inkubator akan muncul otomatis di sini.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSubtle,
+                      height: 1.45,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+          return RefreshIndicator(
+            onRefresh: () =>
+                ref.read(notificationsProvider.notifier).refresh(),
+            child: ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+                vertical: AppSpacing.lg,
+              ),
+              itemCount: items.length,
+              separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.md),
+              itemBuilder: (context, index) {
+                return NotificationCard(item: items[index]);
+              },
+            ),
+          );
         },
       ),
     );

@@ -97,7 +97,7 @@ final sensorMqttProvider = StreamProvider.autoDispose<SensorReadings>((ref) {
             final history = readings.history
                 .where(
                   (entry) => entry.capturedAt!.isAfter(
-                    now.subtract(const Duration(hours: 1)),
+                    now.subtract(const Duration(hours: 2)),
                   ),
                 )
                 .toList();

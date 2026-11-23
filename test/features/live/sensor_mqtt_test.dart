@@ -1,12 +1,25 @@
+import 'dart:async';
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hatch_care/features/dashboard/presentation/pages/dashboard_page.dart';
+import 'package:hatch_care/features/live/data/dto/incubator_dto.dart';
 import 'package:hatch_care/features/live/domain/models/incubator_models.dart';
+import 'package:hatch_care/features/live/presentation/providers/incubator_provider.dart';
 import 'package:hatch_care/features/live/presentation/providers/sensor_mqtt_provider.dart';
 
 import '../../helpers/backend_test_fakes.dart';
+
+class _ServerHistoryNotifier extends IncubatorLatestNotifier {
+  _ServerHistoryNotifier(this._snapshot);
+
+  final IncubatorSnapshot _snapshot;
+
+  @override
+  FutureOr<IncubatorSnapshot> build() => _snapshot;
+}
 
 void main() {
   test('sensor MQTT hanya menerima nilai dan topik yang valid', () {
@@ -72,4 +85,74 @@ void main() {
     expect(find.text('3 titik'), findsOneWidget);
     expect(find.text('37.6°C'), findsWidgets);
   });
+
+  testWidgets(
+    'grafik langsung tampil dari sensor_history 2 jam server dan gabung titik MQTT baru',
+    (tester) async {
+      final dto = IncubatorLatestDto.fromJson({
+        'online': true,
+        'sensor_history': [
+          {'t': 1762900000, 'temp': 37.1, 'hum': 57},
+          {'t': 1762903600, 'temp': 37.4, 'hum': 59},
+        ],
+      });
+      expect(dto.sensorHistory, hasLength(2));
+      expect(dto.sensorHistory.first.timestamp, 1762900000);
+      expect(dto.sensorHistory.first.temperature, 37.1);
+      expect(dto.sensorHistory.first.humidity, 57);
+
+      final t0 = DateTime(2026, 11, 23, 4, 0);
+      final serverSnapshot = IncubatorSnapshot(
+        online: true,
+        image: const IncubatorImage.empty(),
+        totalEggs: 0,
+        detections: const [],
+        temperature: 37.5,
+        humidity: 60,
+        history: const [],
+        sensorHistory: [
+          IncubatorHistoryEntry(capturedAt: t0, temperature: 37.1, humidity: 57),
+          IncubatorHistoryEntry(
+            capturedAt: t0.add(const Duration(hours: 1)),
+            temperature: 37.4,
+            humidity: 59,
+          ),
+        ],
+      );
+      final mqttLive = SensorReadings(
+        temperature: 37.6,
+        humidity: 61,
+        history: [
+          // Titik lama (sebelum titik server terakhir) harus diabaikan agar tidak dobel.
+          IncubatorHistoryEntry(
+            capturedAt: t0.add(const Duration(minutes: 30)),
+            temperature: 36.9,
+          ),
+          // Titik lebih baru dari server -> ditambahkan realtime.
+          IncubatorHistoryEntry(
+            capturedAt: t0.add(const Duration(hours: 1, minutes: 5)),
+            temperature: 37.6,
+            humidity: 61,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            incubatorLatestProvider.overrideWith(
+              () => _ServerHistoryNotifier(serverSnapshot),
+            ),
+            sensorMqttProvider.overrideWith((ref) => Stream.value(mqttLive)),
+          ],
+          child: const MaterialApp(home: DashboardPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LineChart), findsNWidgets(2));
+      expect(find.text('3 titik'), findsOneWidget);
+      expect(find.text('37.6°C'), findsOneWidget);
+    },
+  );
 }

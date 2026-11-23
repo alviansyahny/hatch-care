@@ -43,12 +43,10 @@ class IncubatorHistoryEntryDto {
       id: _asId(json['id']),
       filename: json['filename'] is String ? json['filename'] as String : null,
       url: json['url'] is String ? json['url'] as String : null,
-      timestamp: json['timestamp'] is num
-          ? (json['timestamp'] as num).toInt()
-          : null,
+      timestamp: _asInt(json['timestamp'] ?? json['t']),
       at: json['at'] is String ? json['at'] as String : null,
-      temperature: _asDouble(json['temperature']),
-      humidity: _asDouble(json['humidity']),
+      temperature: _asDouble(json['temperature'] ?? json['temp']),
+      humidity: _asDouble(json['humidity'] ?? json['hum']),
       lamp: json['lamp'] is bool ? json['lamp'] as bool : null,
       motor: json['motor'] is bool ? json['motor'] as bool : null,
       sizeKb: json['size_kb'] is num ? (json['size_kb'] as num).toInt() : null,
@@ -59,6 +57,12 @@ class IncubatorHistoryEntryDto {
   static String? _asId(Object? value) {
     if (value is String && value.isNotEmpty) return value;
     if (value is num) return value.toString();
+    return null;
+  }
+
+  static int? _asInt(Object? value) {
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value);
     return null;
   }
 
@@ -194,6 +198,7 @@ class IncubatorLatestDto {
     this.photoFresh = false,
     this.captureResult,
     required this.history,
+    this.sensorHistory = const [],
   });
 
   /// Status versi backend terbaru: online / idle / no_data.
@@ -232,6 +237,7 @@ class IncubatorLatestDto {
   final Map? captureResult;
 
   final List<IncubatorHistoryEntryDto> history;
+  final List<IncubatorHistoryEntryDto> sensorHistory;
 
   factory IncubatorLatestDto.fromJson(Object? json) {
     if (json is! Map) {
@@ -240,6 +246,7 @@ class IncubatorLatestDto {
         totalEggs: 0,
         detections: [],
         history: [],
+        sensorHistory: [],
       );
     }
     final detection = EggDetectionSummaryDto.tryFromJson(json['detection']);
@@ -255,6 +262,13 @@ class IncubatorLatestDto {
     if (rawHistory is List) {
       for (final item in rawHistory) {
         history.add(IncubatorHistoryEntryDto.fromJson(item));
+      }
+    }
+    final sensorHistory = <IncubatorHistoryEntryDto>[];
+    final rawSensorHistory = json['sensor_history'];
+    if (rawSensorHistory is List) {
+      for (final item in rawSensorHistory) {
+        sensorHistory.add(IncubatorHistoryEntryDto.fromJson(item));
       }
     }
     return IncubatorLatestDto(
@@ -290,6 +304,7 @@ class IncubatorLatestDto {
           ? json['capture_result'] as Map
           : null,
       history: history,
+      sensorHistory: sensorHistory,
     );
   }
 

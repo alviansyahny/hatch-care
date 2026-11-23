@@ -159,6 +159,7 @@ class IncubatorSnapshot {
     this.photoFresh = false,
     this.captureResult,
     required this.history,
+    this.sensorHistory = const [],
   });
 
   /// Snapshot kosong (belum ada data dari backend).
@@ -180,7 +181,8 @@ class IncubatorSnapshot {
       lastSensorAt = null,
       photoFresh = false,
       captureResult = null,
-      history = const [];
+      history = const [],
+      sensorHistory = const [];
 
   /// Perangkat baru saja melaporkan telemetri.
   final bool online;
@@ -269,4 +271,7 @@ class IncubatorSnapshot {
 
   /// Riwayat tangkapan 1 jam terakhir (terbaru di depan).
   final List<IncubatorHistoryEntry> history;
+
+  /// Riwayat sensor suhu & kelembapan 2 jam terakhir dari server.
+  final List<IncubatorHistoryEntry> sensorHistory;
 }

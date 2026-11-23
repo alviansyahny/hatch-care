@@ -430,7 +430,10 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
               const SizedBox(height: 22),
 
-              _SensorHistoryChart(history: sensor?.history ?? const []),
+              _SensorHistoryChart(
+                serverHistory: snapshot.sensorHistory,
+                mqttHistory: sensor?.history ?? const [],
+              ),
 
               const SizedBox(height: 20),
 
@@ -713,14 +716,34 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 }
 
 class _SensorHistoryChart extends StatelessWidget {
-  const _SensorHistoryChart({required this.history});
+  const _SensorHistoryChart({
+    required this.serverHistory,
+    required this.mqttHistory,
+  });
 
-  final List<IncubatorHistoryEntry> history;
+  final List<IncubatorHistoryEntry> serverHistory;
+  final List<IncubatorHistoryEntry> mqttHistory;
+
+  List<IncubatorHistoryEntry> _mergedEntries() {
+    final server = serverHistory.where((e) => e.capturedAt != null).toList()
+      ..sort((a, b) => a.capturedAt!.compareTo(b.capturedAt!));
+    final lastServerAt = server.isEmpty ? null : server.last.capturedAt!;
+    final merged = <IncubatorHistoryEntry>[
+      ...server,
+      ...mqttHistory.where(
+        (e) =>
+            e.capturedAt != null &&
+            (lastServerAt == null || e.capturedAt!.isAfter(lastServerAt)),
+      ),
+    ]..sort((a, b) => a.capturedAt!.compareTo(b.capturedAt!));
+    if (merged.isEmpty) return merged;
+    final cutoff = merged.last.capturedAt!.subtract(const Duration(hours: 2));
+    return merged.where((e) => !e.capturedAt!.isBefore(cutoff)).toList();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final entries = history.where((entry) => entry.capturedAt != null).toList()
-      ..sort((a, b) => a.capturedAt!.compareTo(b.capturedAt!));
+    final entries = _mergedEntries();
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -748,7 +771,7 @@ class _SensorHistoryChart extends StatelessWidget {
                     ),
                     SizedBox(height: 3),
                     Text(
-                      'Pembacaan MQTT selama Dashboard terbuka (hingga 1 jam)',
+                      'Riwayat 2 jam terakhir dari server + update realtime MQTT',
                       style: TextStyle(fontSize: 11, color: Color(0xFF475569)),
                     ),
                   ],

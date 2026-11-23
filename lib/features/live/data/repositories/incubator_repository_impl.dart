@@ -157,6 +157,7 @@ class IncubatorRepositoryImpl implements IncubatorRepository {
       photoFresh: dto.photoFresh,
       captureResult: _captureResult(dto.captureResult),
       history: history,
+      sensorHistory: dto.sensorHistory.map(_fromDto).toList(growable: false),
     );
   }
 

@@ -152,6 +152,8 @@ class IncubatorSnapshot {
     this.lamp,
     this.motor,
     this.motorPaused,
+    this.lampMode,
+    this.controlMotorPaused,
     this.crackConfidencePercent = 80,
     this.rssi,
     this.lastCaptureAt,
@@ -175,6 +177,8 @@ class IncubatorSnapshot {
       lamp = null,
       motor = null,
       motorPaused = null,
+      lampMode = null,
+      controlMotorPaused = null,
       crackConfidencePercent = 80,
       rssi = null,
       lastCaptureAt = null,
@@ -259,6 +263,12 @@ class IncubatorSnapshot {
 
   /// Status jeda yang dilaporkan perangkat, bukan perintah yang dikirim.
   final bool? motorPaused;
+
+  /// Mode lampu aktif yang tersimpan di server (`auto`, `on`, `off`).
+  final String? lampMode;
+
+  /// Status jeda motor yang tersimpan di server.
+  final bool? controlMotorPaused;
 
   /// Ambang confidence (%) deteksi telur retak untuk peringatan & jeda motor.
   final int crackConfidencePercent;

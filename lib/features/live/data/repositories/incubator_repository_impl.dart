@@ -150,6 +150,8 @@ class IncubatorRepositoryImpl implements IncubatorRepository {
       lamp: dto.lamp,
       motor: dto.motor,
       motorPaused: dto.motorPaused,
+      lampMode: dto.lampMode,
+      controlMotorPaused: dto.controlMotorPaused,
       crackConfidencePercent: dto.crackConfidencePercent ?? 80,
       rssi: dto.rssi,
       lastCaptureAt: _parseTime(dto.photoTimestamp, null) ?? latest?.capturedAt,

@@ -20,12 +20,16 @@ class EggCheckRepositoryImpl implements EggCheckRepository {
   final String? _token;
 
   String get _base => AppConfig.apiBaseUrl;
+  Map<String, String> get _headers => {
+    'Accept': 'application/json',
+    if (_token != null) 'Authorization': 'Bearer $_token',
+  };
 
   @override
   Future<EggDeviceStatus> fetchDeviceStatus() async {
     try {
       final res = await _client
-          .get(Uri.parse('$_base/egg/status'))
+          .get(Uri.parse('$_base/api/egg/status'), headers: _headers)
           .timeout(Duration(seconds: 4));
       if (res.statusCode != 200) {
         throw ApiException.serverError(res.statusCode);
@@ -42,8 +46,8 @@ class EggCheckRepositoryImpl implements EggCheckRepository {
   Future<List<EggCaptureSummary>> fetchCaptureHistory() async {
     try {
       final res = await _client
-          .get(Uri.parse('$_base/egg/history'))
-          .timeout(Duration(seconds: 8));
+          .get(Uri.parse('$_base/api/egg/history'), headers: _headers)
+          .timeout(Duration(seconds: 20));
       if (res.statusCode != 200) {
         throw ApiException.serverError(res.statusCode);
       }
@@ -75,7 +79,7 @@ class EggCheckRepositoryImpl implements EggCheckRepository {
   Future<EggCaptureDetail> fetchJobDetail(int jobId) async {
     try {
       final res = await _client
-          .get(Uri.parse('$_base/egg/job/$jobId'))
+          .get(Uri.parse('$_base/api/egg/job/$jobId'), headers: _headers)
           .timeout(Duration(seconds: 10));
       if (res.statusCode != 200) {
         throw ApiException.serverError(res.statusCode);
@@ -93,12 +97,8 @@ class EggCheckRepositoryImpl implements EggCheckRepository {
     try {
       final res = await _client
           .post(
-            Uri.parse('$_base/egg/capture'),
-            headers: {
-              'Content-Type': 'application/json',
-              if (_token != null) 'Authorization': 'Bearer $_token',
-              'Accept': 'application/json',
-            },
+            Uri.parse('$_base/api/egg/capture'),
+            headers: {..._headers, 'Content-Type': 'application/json'},
             body: jsonEncode(params.toJson()),
           )
           .timeout(Duration(seconds: 10));

@@ -36,15 +36,21 @@ class _EggCheckPageState extends ConsumerState<EggCheckPage> {
     final history = ref.watch(eggCaptureHistoryProvider);
     final capture = ref.watch(eggCaptureProvider);
 
-    // Hasil capture yang baru selesai otomatis tampil di preview + snackbar.
+    // Hasil capture yang baru selesai (termasuk update async LLM) otomatis tampil.
     ref.listen(eggCaptureProvider, (previous, next) {
       final result = next.value?.result;
       if (result != null && !identical(result, _appliedCaptureResult)) {
+        final isSamePhotoUpdate =
+            _appliedCaptureResult != null &&
+            identical(selectedResult, _appliedCaptureResult) &&
+            result.mainImageBase64 == _appliedCaptureResult!.mainImageBase64;
         _appliedCaptureResult = result;
         setState(() {
           selectedResult = result;
-          selectedImageBase64 = result.mainImageBase64;
-          selectedStageTitle = 'Foto Asli (Candling)';
+          if (!isSamePhotoUpdate) {
+            selectedImageBase64 = result.mainImageBase64;
+            selectedStageTitle = 'Foto Asli (Candling)';
+          }
         });
       }
       final wasCapturing = previous?.value?.isCapturing ?? false;
@@ -110,7 +116,12 @@ class _EggCheckPageState extends ConsumerState<EggCheckPage> {
             const SizedBox(height: 14),
 
             // Preview & Hasil AI Card
-            _buildPreviewAndAiCard(),
+            _buildPreviewAndAiCard(
+              isLoadingLlm:
+                  (capture.value?.isLoadingLlm ?? false) &&
+                  selectedResult != null &&
+                  identical(selectedResult, _appliedCaptureResult),
+            ),
             const SizedBox(height: 16),
 
             // 5 Tahapan Computer Vision Gallery
@@ -247,7 +258,7 @@ class _EggCheckPageState extends ConsumerState<EggCheckPage> {
     );
   }
 
-  Widget _buildPreviewAndAiCard() {
+  Widget _buildPreviewAndAiCard({bool isLoadingLlm = false}) {
     final result = selectedResult;
     final predictionLabel = result?.label;
     final confidence = result?.confidence;
@@ -416,7 +427,7 @@ class _EggCheckPageState extends ConsumerState<EggCheckPage> {
             ),
           ],
 
-          // Penjelasan LLM Vision
+          // Penjelasan LLM Vision (muncul otomatis setelah proses async server selesai)
           if (llmAnalysis != null && llmAnalysis.isNotEmpty) ...[
             const SizedBox(height: 14),
             Container(
@@ -454,6 +465,38 @@ class _EggCheckPageState extends ConsumerState<EggCheckPage> {
                       fontSize: 12,
                       height: 1.5,
                       color: AppColors.expertText,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (isLoadingLlm) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.expertBoxBackground,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppColors.expertBoxBorder),
+              ),
+              child: const Row(
+                children: [
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.expertGreen,
+                    ),
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Menyiapkan penjelasan pakar AI (LLM Vision)...',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.expertText,
+                      ),
                     ),
                   ),
                 ],

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hatch_care/core/constants/app_colors.dart';
 import 'package:hatch_care/core/network/api_exception.dart';
 import 'package:hatch_care/features/live/presentation/providers/incubator_provider.dart';
+import 'package:hatch_care/features/remote_control/incubator_manual_control_card.dart';
 import 'package:hatch_care/features/remote_control/remote_control_api.dart';
 
 class RemoteControlPage extends ConsumerStatefulWidget {
@@ -136,7 +137,8 @@ class _RemoteControlPageState extends ConsumerState<RemoteControlPage> {
 
   @override
   Widget build(BuildContext context) {
-    final motorPaused = ref.watch(incubatorLatestProvider).value?.motorPaused;
+    final snapshot = ref.watch(incubatorLatestProvider).value;
+    final motorPaused = snapshot?.motorPaused;
     return Scaffold(
       backgroundColor: AppColors.pageBackground,
       appBar: AppBar(
@@ -162,6 +164,19 @@ class _RemoteControlPageState extends ConsumerState<RemoteControlPage> {
                 child: ListView(
                   padding: const EdgeInsets.all(18),
                   children: [
+                    IncubatorManualControlCard(
+                      lampMode: incubator!['lampMode'] as String?,
+                      lampOn: snapshot?.lamp,
+                      motorRunning: snapshot?.motor,
+                      motorPaused: motorPaused,
+                      serverMotorPaused: incubator!['motorPaused'] == true,
+                      busy: busy,
+                      onLampModeChanged: (mode) =>
+                          _send('incubator/control', {'lampMode': mode}),
+                      onTriggerMotor: () =>
+                          _send('incubator/control', {'triggerMotor': true}),
+                    ),
+                    const SizedBox(height: 20),
                     const Text(
                       'Kamera & relay candling',
                       style: TextStyle(
@@ -218,23 +233,6 @@ class _RemoteControlPageState extends ConsumerState<RemoteControlPage> {
                     ),
                     const Text(
                       'Pengaturan tersimpan di server, status perangkat dapat berbeda.',
-                    ),
-                    DropdownButtonFormField<String>(
-                      initialValue: incubator!['lampMode'] as String,
-                      decoration: const InputDecoration(
-                        labelText: 'Mode lampu',
-                      ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'auto',
-                          child: Text('Otomatis'),
-                        ),
-                        DropdownMenuItem(value: 'on', child: Text('Nyala')),
-                        DropdownMenuItem(value: 'off', child: Text('Mati')),
-                      ],
-                      onChanged: busy
-                          ? null
-                          : (v) => setState(() => incubator!['lampMode'] = v),
                     ),
                     Form(
                       key: _incubatorForm,
@@ -320,7 +318,8 @@ class _RemoteControlPageState extends ConsumerState<RemoteControlPage> {
                       child: const Text('Simpan pengaturan inkubator'),
                     ),
                     const SizedBox(height: 12),
-                    if (motorPaused == true || incubator!['motorPaused'] == true)
+                    if (motorPaused == true ||
+                        incubator!['motorPaused'] == true)
                       Container(
                         padding: const EdgeInsets.all(12),
                         margin: const EdgeInsets.only(bottom: 8),
@@ -374,17 +373,6 @@ class _RemoteControlPageState extends ConsumerState<RemoteControlPage> {
                           : (value) => _send('incubator/control', {
                               'motorPaused': value,
                             }),
-                    ),
-                    OutlinedButton(
-                      onPressed:
-                          busy ||
-                              motorPaused != false ||
-                              incubator!['motorPaused'] == true
-                          ? null
-                          : () => _send('incubator/control', {
-                              'triggerMotor': true,
-                            }),
-                      child: const Text('Jalankan motor sekali'),
                     ),
                     OutlinedButton(
                       onPressed: busy

@@ -189,6 +189,8 @@ class IncubatorLatestDto {
     this.motor,
     this.rssi,
     this.motorPaused,
+    this.lampMode,
+    this.controlMotorPaused,
     this.crackConfidencePercent,
     this.lastUpdated,
     this.timestamp,
@@ -227,6 +229,8 @@ class IncubatorLatestDto {
   final bool? motor;
   final int? rssi;
   final bool? motorPaused;
+  final String? lampMode;
+  final bool? controlMotorPaused;
   final int? crackConfidencePercent;
   final String? lastUpdated;
   final int? timestamp;
@@ -286,6 +290,8 @@ class IncubatorLatestDto {
       motorPaused: json['motorPaused'] is bool
           ? json['motorPaused'] as bool
           : null,
+      lampMode: _lampMode(json['control']),
+      controlMotorPaused: _controlMotorPaused(json['control']),
       crackConfidencePercent: _crackConfidencePercent(json['control']),
       rssi: json['rssi'] is num ? (json['rssi'] as num).toInt() : null,
       lastUpdated: json['last_updated'] is String
@@ -317,6 +323,20 @@ class IncubatorLatestDto {
     if (value is String && value.isNotEmpty) return value;
     if (value is num) return value.toString();
     return null;
+  }
+
+  static String? _lampMode(Object? control) {
+    if (control is! Map) return null;
+    final raw = control['lampMode'];
+    if (raw is! String) return null;
+    final mode = raw.trim().toLowerCase();
+    return mode == 'auto' || mode == 'on' || mode == 'off' ? mode : null;
+  }
+
+  static bool? _controlMotorPaused(Object? control) {
+    if (control is! Map) return null;
+    final raw = control['motorPaused'];
+    return raw is bool ? raw : null;
   }
 
   static int? _crackConfidencePercent(Object? control) {

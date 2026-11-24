@@ -3,10 +3,13 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:hatch_care/core/network/api_exception.dart';
 import 'package:hatch_care/features/live/domain/models/incubator_models.dart';
 import 'package:hatch_care/features/live/presentation/providers/incubator_provider.dart';
 import 'package:hatch_care/features/live/presentation/providers/sensor_mqtt_provider.dart';
 import 'package:hatch_care/features/notification/presentation/providers/notification_provider.dart';
+import 'package:hatch_care/features/remote_control/incubator_manual_control_card.dart';
+import 'package:hatch_care/features/remote_control/remote_control_api.dart';
 
 /// Halaman Dashboard HATCH-CARE sesuai tampilan dan tata letak versi tim backend.
 ///
@@ -21,6 +24,53 @@ class DashboardPage extends ConsumerStatefulWidget {
 
 class _DashboardPageState extends ConsumerState<DashboardPage> {
   bool _resumingMotor = false;
+  bool _sendingControl = false;
+  String? _optimisticLampMode;
+
+  Future<void> _sendManualControl(
+    Map<String, dynamic> payload,
+    String successMessage,
+  ) async {
+    setState(() => _sendingControl = true);
+    try {
+      final result = await ref
+          .read(remoteControlApiProvider)
+          .request('incubator/control', data: payload);
+      final control = result['control'];
+      final nextLampMode = control is Map && control['lampMode'] is String
+          ? control['lampMode'] as String
+          : null;
+      if (mounted && nextLampMode != null) {
+        setState(() => _optimisticLampMode = nextLampMode);
+      }
+      try {
+        await ref.read(incubatorLatestProvider.notifier).refresh();
+        if (mounted &&
+            ref.read(incubatorLatestProvider).value?.lampMode != null) {
+          setState(() => _optimisticLampMode = null);
+        }
+      } catch (_) {}
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(successMessage)));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              e is ApiException
+                  ? e.message
+                  : 'Perintah gagal dikirim. Coba lagi.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sendingControl = false);
+    }
+  }
 
   final Color navy = const Color(0xFF0D3158);
   final Color blue = const Color(0xFF315F9B);
@@ -514,6 +564,23 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                     ),
                   ),
                 ],
+              ),
+
+              const SizedBox(height: 20),
+
+              IncubatorManualControlCard(
+                lampMode: _optimisticLampMode ?? snapshot.lampMode,
+                lampOn: snapshot.lamp,
+                motorRunning: snapshot.motor,
+                motorPaused: snapshot.motorPaused,
+                serverMotorPaused: snapshot.controlMotorPaused == true,
+                busy: _sendingControl,
+                onLampModeChanged: (mode) => _sendManualControl({
+                  'lampMode': mode,
+                }, 'Mode lampu ${mode.toUpperCase()} dikirim ke perangkat.'),
+                onTriggerMotor: () => _sendManualControl({
+                  'triggerMotor': true,
+                }, 'Perintah putar dinamo dikirim ke perangkat.'),
               ),
 
               const SizedBox(height: 23),

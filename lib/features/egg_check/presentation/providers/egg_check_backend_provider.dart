@@ -150,6 +150,7 @@ class EggCaptureState {
     required this.isCapturing,
     required this.statusMessage,
     required this.elapsedSeconds,
+    this.isLoadingLlm = false,
     this.result,
   });
 
@@ -157,23 +158,27 @@ class EggCaptureState {
     : isCapturing = false,
       statusMessage = '',
       elapsedSeconds = 0,
+      isLoadingLlm = false,
       result = null;
 
   final bool isCapturing;
   final String statusMessage;
   final int elapsedSeconds;
+  final bool isLoadingLlm;
   final EggCaptureDetail? result;
 
   EggCaptureState copyWith({
     bool? isCapturing,
     String? statusMessage,
     int? elapsedSeconds,
+    bool? isLoadingLlm,
     EggCaptureDetail? result,
   }) {
     return EggCaptureState(
       isCapturing: isCapturing ?? this.isCapturing,
       statusMessage: statusMessage ?? this.statusMessage,
       elapsedSeconds: elapsedSeconds ?? this.elapsedSeconds,
+      isLoadingLlm: isLoadingLlm ?? this.isLoadingLlm,
       result: result ?? this.result,
     );
   }
@@ -190,11 +195,16 @@ final eggCaptureProvider =
 
 class EggCaptureNotifier extends AsyncNotifier<EggCaptureState> {
   static const _pollInterval = Duration(milliseconds: 1500);
+  static const _llmPollInterval = Duration(seconds: 2);
+  static const _maxLlmPollTicks = 25; // ~50s (mengikuti timeout LLM backend 45s)
   static const _maxElapsedSeconds = 65;
 
   Timer? _pollTimer;
   Timer? _elapsedTimer;
+  Timer? _llmPollTimer;
   bool _pollInFlight = false;
+  bool _llmPollInFlight = false;
+  int _llmPollTicks = 0;
 
   @override
   FutureOr<EggCaptureState> build() {
@@ -204,6 +214,7 @@ class EggCaptureNotifier extends AsyncNotifier<EggCaptureState> {
 
   Future<void> start(CaptureParams params) async {
     if (state.value?.isCapturing ?? false) return;
+    _stopTimers();
     state = AsyncData(
       const EggCaptureState(
         isCapturing: true,
@@ -269,14 +280,19 @@ class EggCaptureNotifier extends AsyncNotifier<EggCaptureState> {
           );
         case 'done':
           _stopTimers();
+          final hasLlm = (detail.llmAnalysis ?? '').trim().isNotEmpty;
           state = AsyncData(
             EggCaptureState(
               isCapturing: false,
               statusMessage: 'Pengambilan Foto & Analisis AI Selesai!',
               elapsedSeconds: current.elapsedSeconds,
+              isLoadingLlm: !hasLlm,
               result: detail,
             ),
           );
+          if (!hasLlm) {
+            _startLlmPoll(jobId);
+          }
           await ref.read(eggCaptureHistoryProvider.notifier).refresh();
         case 'failed':
           _stopTimers();
@@ -321,10 +337,53 @@ class EggCaptureNotifier extends AsyncNotifier<EggCaptureState> {
     );
   }
 
+  void _startLlmPoll(int jobId) {
+    _llmPollTimer?.cancel();
+    _llmPollTicks = 0;
+    _llmPollTimer = Timer.periodic(_llmPollInterval, (_) => _pollLlm(jobId));
+  }
+
+  Future<void> _pollLlm(int jobId) async {
+    if (_llmPollInFlight) return;
+    _llmPollTicks++;
+    if (_llmPollTicks > _maxLlmPollTicks) {
+      _llmPollTimer?.cancel();
+      _llmPollTimer = null;
+      final current = state.value;
+      if (current != null && current.isLoadingLlm) {
+        state = AsyncData(current.copyWith(isLoadingLlm: false));
+      }
+      return;
+    }
+    _llmPollInFlight = true;
+    try {
+      final detail = await ref
+          .read(eggCheckRepositoryProvider)
+          .fetchJobDetail(jobId);
+      final hasLlm = (detail.llmAnalysis ?? '').trim().isNotEmpty;
+      if (hasLlm) {
+        _llmPollTimer?.cancel();
+        _llmPollTimer = null;
+        final current = state.value;
+        if (current != null) {
+          state = AsyncData(
+            current.copyWith(isLoadingLlm: false, result: detail),
+          );
+        }
+      }
+    } catch (_) {
+      // Abaikan gangguan jaringan sesaat saat menunggu LLM background.
+    } finally {
+      _llmPollInFlight = false;
+    }
+  }
+
   void _stopTimers() {
     _pollTimer?.cancel();
     _pollTimer = null;
     _elapsedTimer?.cancel();
     _elapsedTimer = null;
+    _llmPollTimer?.cancel();
+    _llmPollTimer = null;
   }
 }

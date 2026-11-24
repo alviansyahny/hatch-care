@@ -1,3 +1,5 @@
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -5,6 +7,8 @@ import 'package:http/testing.dart';
 import 'package:hatch_care/core/network/api_exception.dart';
 import 'package:hatch_care/features/egg_check/data/repositories/egg_check_repository_impl.dart';
 import 'package:hatch_care/features/egg_check/domain/models/candling_job_models.dart';
+import 'package:hatch_care/features/egg_check/domain/repositories/egg_check_repository.dart';
+import 'package:hatch_care/features/egg_check/presentation/providers/egg_check_backend_provider.dart';
 
 void main() {
   group('EggCheckRepositoryImpl (MockClient, tanpa internet asli)', () {
@@ -45,6 +49,7 @@ void main() {
     test('requestCapture mengembalikan id job', () async {
       final repo = EggCheckRepositoryImpl(
         _mockClient(200, '{"job":7}', expectPost: true),
+        'tok_123',
       );
       final jobId = await repo.requestCapture(
         const CaptureParams(exposure: 500, gain: 0, quality: 6, settleMs: 250),
@@ -99,7 +104,63 @@ void main() {
       expect(items[0].id, 3);
       expect(items[1].label, 'mortal');
     });
+
+    test('EggCaptureNotifier menampilkan hasil NN dulu lalu memuat LLM async', () {
+      fakeAsync((async) {
+        var detailCalls = 0;
+        final repo = _FakeAsyncLlmRepo(() {
+          detailCalls++;
+          return EggCaptureDetail(
+            status: 'done',
+            mainImageBase64: 'data:image/jpeg;base64,AAAA',
+            label: 'fertil',
+            confidence: 0.95,
+            probabilities: const {'fertil': 0.95},
+            llmAnalysis: detailCalls >= 2 ? 'DIAGNOSIS: FERTIL' : null,
+            stages: const [],
+          );
+        });
+        final container = ProviderContainer(
+          overrides: [eggCheckRepositoryProvider.overrideWithValue(repo)],
+        );
+        addTearDown(container.dispose);
+
+        container.listen(eggCaptureProvider, (_, _) {});
+        container.read(eggCaptureProvider.notifier).start(const CaptureParams());
+        async.elapse(const Duration(milliseconds: 1600));
+
+        final afterNn = container.read(eggCaptureProvider).value!;
+        expect(afterNn.isCapturing, isFalse);
+        expect(afterNn.result?.label, 'fertil');
+        expect(afterNn.isLoadingLlm, isTrue);
+        expect(afterNn.result?.llmAnalysis, isNull);
+
+        async.elapse(const Duration(seconds: 2));
+
+        final afterLlm = container.read(eggCaptureProvider).value!;
+        expect(afterLlm.isLoadingLlm, isFalse);
+        expect(afterLlm.result?.llmAnalysis, 'DIAGNOSIS: FERTIL');
+      });
+    });
   });
+}
+
+class _FakeAsyncLlmRepo implements EggCheckRepository {
+  _FakeAsyncLlmRepo(this._onDetail);
+  final EggCaptureDetail Function() _onDetail;
+
+  @override
+  Future<EggDeviceStatus> fetchDeviceStatus() async =>
+      const EggDeviceStatus(online: true);
+
+  @override
+  Future<List<EggCaptureSummary>> fetchCaptureHistory() async => const [];
+
+  @override
+  Future<EggCaptureDetail> fetchJobDetail(int jobId) async => _onDetail();
+
+  @override
+  Future<int> requestCapture(CaptureParams params) async => 99;
 }
 
 http.Client _mockClient(
@@ -108,8 +169,11 @@ http.Client _mockClient(
   bool expectPost = false,
 }) {
   return MockClient((request) async {
+    expect(request.url.path, startsWith('/api/egg/'));
     if (expectPost) {
       expect(request.method, 'POST');
+      expect(request.url.path, '/api/egg/capture');
+      expect(request.headers['Authorization'], 'Bearer tok_123');
       expect(request.body, contains('exposure'));
     }
     return http.Response(

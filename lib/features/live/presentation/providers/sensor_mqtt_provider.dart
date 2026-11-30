@@ -1,40 +1,180 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mqtt_client/mqtt_client.dart';
 import 'package:mqtt_client/mqtt_server_client.dart';
+import 'package:hatch_care/core/config/app_config.dart';
 import 'package:hatch_care/features/live/domain/models/incubator_models.dart';
 
 class SensorReadings {
   const SensorReadings({
     this.temperature,
     this.humidity,
+    this.lamp,
+    this.motor,
+    this.motorPaused,
+    this.lampMode,
+    this.turnCountdownSec,
+    this.updatedAt,
     this.history = const [],
   });
 
   final double? temperature;
   final double? humidity;
+  final bool? lamp;
+  final bool? motor;
+  final bool? motorPaused;
+  final String? lampMode;
+  final int? turnCountdownSec;
+  final DateTime? updatedAt;
   final List<IncubatorHistoryEntry> history;
 
-  SensorReadings update(String topic, String payload) {
+  bool get hasLiveTelemetry =>
+      temperature != null ||
+      humidity != null ||
+      lamp != null ||
+      motor != null ||
+      updatedAt != null;
+
+  SensorReadings update(String topic, String payload, {DateTime? now}) {
+    if (topic == 'incubator/telemetry') {
+      return _updateTelemetry(payload, now: now);
+    }
     final value = double.tryParse(payload.trim());
     if (value == null || !value.isFinite) return this;
     if (topic == 'incubator/temperature' && value >= -40 && value <= 80) {
-      return SensorReadings(
-        temperature: value,
-        humidity: humidity,
-        history: history,
-      );
+      return _withReading(temperature: value, now: now);
     }
     if (topic == 'incubator/humidity' && value >= 0 && value <= 100) {
-      return SensorReadings(
-        temperature: temperature,
-        humidity: value,
-        history: history,
-      );
+      return _withReading(humidity: value, now: now);
     }
     return this;
+  }
+
+  SensorReadings _updateTelemetry(String payload, {DateTime? now}) {
+    Object? decoded;
+    try {
+      decoded = jsonDecode(payload);
+    } catch (_) {
+      return this;
+    }
+    if (decoded is! Map) return this;
+
+    final tempRaw = _asDouble(decoded['temperature'] ?? decoded['temp']);
+    final nextTemp = tempRaw != null && tempRaw >= -40 && tempRaw <= 80
+        ? tempRaw
+        : null;
+    final humRaw = _asDouble(decoded['humidity'] ?? decoded['hum']);
+    final nextHum = humRaw != null && humRaw >= 0 && humRaw <= 100
+        ? humRaw
+        : null;
+    final rawLamp = decoded['heater'] ?? decoded['lamp'];
+    final nextLamp = rawLamp is bool ? rawLamp : null;
+    final nextMotor = decoded['motor'] is bool
+        ? decoded['motor'] as bool
+        : null;
+    final nextPaused = decoded['motorPaused'] is bool
+        ? decoded['motorPaused'] as bool
+        : null;
+    final nextLampMode = _lampMode(decoded['lampMode']);
+    final nextCountdown = _boundedInt(
+      decoded['turnCountdownSec'],
+      0,
+      86400 * 7,
+    );
+
+    final recognized =
+        nextTemp != null ||
+        nextHum != null ||
+        nextLamp != null ||
+        nextMotor != null ||
+        nextPaused != null ||
+        nextLampMode != null ||
+        nextCountdown != null;
+    if (!recognized) return this;
+
+    return _withReading(
+      temperature: nextTemp,
+      humidity: nextHum,
+      lamp: nextLamp,
+      motor: nextMotor,
+      motorPaused: nextPaused,
+      lampMode: nextLampMode,
+      turnCountdownSec: nextCountdown,
+      now: now,
+    );
+  }
+
+  SensorReadings _withReading({
+    double? temperature,
+    double? humidity,
+    bool? lamp,
+    bool? motor,
+    bool? motorPaused,
+    String? lampMode,
+    int? turnCountdownSec,
+    DateTime? now,
+  }) {
+    var nextHistory = history;
+    if (now != null && (temperature != null || humidity != null)) {
+      final cutoff = now.subtract(const Duration(hours: 2));
+      final kept = history
+          .where((e) => e.capturedAt != null && e.capturedAt!.isAfter(cutoff))
+          .toList();
+      if (kept.isNotEmpty &&
+          now.difference(kept.last.capturedAt!) < const Duration(seconds: 10)) {
+        final last = kept.last;
+        kept[kept.length - 1] = IncubatorHistoryEntry(
+          capturedAt: now,
+          temperature: temperature ?? last.temperature,
+          humidity: humidity ?? last.humidity,
+        );
+      } else {
+        kept.add(
+          IncubatorHistoryEntry(
+            capturedAt: now,
+            temperature: temperature,
+            humidity: humidity,
+          ),
+        );
+      }
+      nextHistory = kept;
+    }
+
+    return SensorReadings(
+      temperature: temperature ?? this.temperature,
+      humidity: humidity ?? this.humidity,
+      lamp: lamp ?? this.lamp,
+      motor: motor ?? this.motor,
+      motorPaused: motorPaused ?? this.motorPaused,
+      lampMode: lampMode ?? this.lampMode,
+      turnCountdownSec: turnCountdownSec ?? this.turnCountdownSec,
+      updatedAt: now ?? updatedAt,
+      history: nextHistory,
+    );
+  }
+
+  static double? _asDouble(Object? value) {
+    if (value is num && value.isFinite) return value.toDouble();
+    if (value is String) {
+      final parsed = double.tryParse(value.trim());
+      if (parsed != null && parsed.isFinite) return parsed;
+    }
+    return null;
+  }
+
+  static int? _boundedInt(Object? raw, int min, int max) {
+    if (raw is! num || !raw.isFinite || raw < min || raw > max) return null;
+    final value = raw.toInt();
+    return raw == value ? value : null;
+  }
+
+  static String? _lampMode(Object? raw) {
+    if (raw is! String) return null;
+    final mode = raw.trim().toLowerCase();
+    return mode == 'auto' || mode == 'on' || mode == 'off' ? mode : null;
   }
 }
 
@@ -51,8 +191,7 @@ final sensorMqttProvider = StreamProvider.autoDispose<SensorReadings>((ref) {
   client.resubscribeOnAutoReconnect = true;
   var readings = const SensorReadings();
   Timer? retry;
-  Timer? temperatureExpiry;
-  Timer? humidityExpiry;
+  Timer? staleExpiry;
   StreamSubscription<List<MqttReceivedMessage<MqttMessage>>>? subscription;
   var disposed = false;
   var foreground =
@@ -61,8 +200,7 @@ final sensorMqttProvider = StreamProvider.autoDispose<SensorReadings>((ref) {
   var connecting = false;
 
   void clear() {
-    temperatureExpiry?.cancel();
-    humidityExpiry?.cancel();
+    staleExpiry?.cancel();
     readings = SensorReadings(history: readings.history);
     if (!disposed) controller.add(readings);
   }
@@ -76,7 +214,10 @@ final sensorMqttProvider = StreamProvider.autoDispose<SensorReadings>((ref) {
     }
     connecting = true;
     try {
-      await client.connect();
+      await client.connect(
+        AppConfig.mqttUsername.isEmpty ? null : AppConfig.mqttUsername,
+        AppConfig.mqttPassword.isEmpty ? null : AppConfig.mqttPassword,
+      );
       if (disposed || !foreground) {
         client.disconnect();
         return;
@@ -91,61 +232,20 @@ final sensorMqttProvider = StreamProvider.autoDispose<SensorReadings>((ref) {
           final text = MqttPublishPayload.bytesToStringAsString(
             payload.payload.message,
           );
-          final next = readings.update(message.topic, text);
+          final next = readings.update(
+            message.topic,
+            text,
+            now: DateTime.now(),
+          );
           if (!identical(next, readings)) {
-            final now = DateTime.now();
-            final history = readings.history
-                .where(
-                  (entry) => entry.capturedAt!.isAfter(
-                    now.subtract(const Duration(hours: 2)),
-                  ),
-                )
-                .toList();
-            final isTemperature = message.topic == 'incubator/temperature';
-            final previous = history.where(
-              (entry) => isTemperature
-                  ? entry.temperature != null
-                  : entry.humidity != null,
-            );
-            if (previous.isEmpty ||
-                now.difference(previous.last.capturedAt!) >=
-                    const Duration(seconds: 10)) {
-              history.add(
-                IncubatorHistoryEntry(
-                  capturedAt: now,
-                  temperature: isTemperature ? next.temperature : null,
-                  humidity: isTemperature ? null : next.humidity,
-                ),
-              );
-            }
-            readings = SensorReadings(
-              temperature: next.temperature,
-              humidity: next.humidity,
-              history: history,
-            );
+            readings = next;
             controller.add(readings);
-            if (message.topic == 'incubator/temperature') {
-              temperatureExpiry?.cancel();
-              temperatureExpiry = Timer(const Duration(seconds: 10), () {
-                readings = SensorReadings(
-                  humidity: readings.humidity,
-                  history: readings.history,
-                );
-                if (!disposed) controller.add(readings);
-              });
-            } else {
-              humidityExpiry?.cancel();
-              humidityExpiry = Timer(const Duration(seconds: 10), () {
-                readings = SensorReadings(
-                  temperature: readings.temperature,
-                  history: readings.history,
-                );
-                if (!disposed) controller.add(readings);
-              });
-            }
+            staleExpiry?.cancel();
+            staleExpiry = Timer(const Duration(seconds: 30), clear);
           }
         }
       });
+      client.subscribe('incubator/telemetry', MqttQos.atMostOnce);
       client.subscribe('incubator/temperature', MqttQos.atMostOnce);
       client.subscribe('incubator/humidity', MqttQos.atMostOnce);
     } catch (_) {
@@ -179,8 +279,7 @@ final sensorMqttProvider = StreamProvider.autoDispose<SensorReadings>((ref) {
   ref.onDispose(() {
     disposed = true;
     retry?.cancel();
-    temperatureExpiry?.cancel();
-    humidityExpiry?.cancel();
+    staleExpiry?.cancel();
     lifecycle.dispose();
     subscription?.cancel();
     client.disconnect();

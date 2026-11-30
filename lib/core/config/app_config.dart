@@ -23,4 +23,14 @@ abstract final class AppConfig {
     'AUTH_API_BASE_URL',
     defaultValue: 'https://iot.walker880.my.id',
   );
+
+  static const String mqttUsername = String.fromEnvironment(
+    'MQTT_USERNAME',
+    defaultValue: 'E41241081',
+  );
+
+  static const String mqttPassword = String.fromEnvironment(
+    'MQTT_PASSWORD',
+    defaultValue: 'E41241081',
+  );
 }

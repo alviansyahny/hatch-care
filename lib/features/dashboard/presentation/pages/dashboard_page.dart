@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:hatch_care/core/network/api_exception.dart';
+import 'package:hatch_care/features/dashboard/presentation/widgets/sensor_history_chart.dart';
 import 'package:hatch_care/features/live/domain/models/incubator_models.dart';
 import 'package:hatch_care/features/live/presentation/providers/incubator_provider.dart';
 import 'package:hatch_care/features/live/presentation/providers/sensor_mqtt_provider.dart';
@@ -92,9 +92,11 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final sensor = ref.watch(sensorMqttProvider).value;
     final unreadCount = ref.watch(unreadNotificationCountProvider);
 
-    final temperature = snapshot.temperature;
-    final humidity = snapshot.humidity;
-    final sensorAt = snapshot.lastSensorAt;
+    final mqttOnline = sensor?.hasLiveTelemetry == true;
+    final isConnected = snapshot.online || mqttOnline;
+    final temperature = sensor?.temperature ?? snapshot.temperature;
+    final humidity = sensor?.humidity ?? snapshot.humidity;
+    final sensorAt = sensor?.updatedAt ?? snapshot.lastSensorAt;
     final updateTime = sensorAt == null
         ? null
         : TimeOfDay.fromDateTime(sensorAt).format(context);
@@ -104,7 +106,66 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final humidityText = humidity != null
         ? '${humidity.toStringAsFixed(0)}%'
         : '--';
-    final isConnected = snapshot.online;
+    final tempStatus = temperature == null
+        ? 'Belum ada data'
+        : 'Pembacaan terakhir';
+    final humidityStatus = humidity == null
+        ? 'Belum ada data'
+        : 'Pembacaan terakhir';
+    final lamp = isConnected ? (sensor?.lamp ?? snapshot.lamp) : null;
+    final motor = isConnected ? (sensor?.motor ?? snapshot.motor) : null;
+    final paused =
+        isConnected && (sensor?.motorPaused ?? snapshot.motorPaused) == true;
+    final pendingPause =
+        isConnected && !paused && snapshot.controlMotorPaused == true;
+    final countdown = isConnected
+        ? (sensor?.turnCountdownSec ?? snapshot.turnCountdownSec)
+        : null;
+    final activeLampMode =
+        _optimisticLampMode ?? sensor?.lampMode ?? snapshot.lampMode;
+    final lampModeLabel = switch (activeLampMode) {
+      'auto' => 'Otomatis',
+      'on' => 'Manual nyala',
+      'off' => 'Manual mati',
+      _ => null,
+    };
+    final lampValue = switch (lamp) {
+      true => 'Nyala',
+      false => 'Mati',
+      null => '--',
+    };
+    final lampStatus = !isConnected
+        ? 'Tidak diketahui'
+        : lamp == null
+        ? 'Belum melapor'
+        : lampModeLabel != null
+        ? 'Mode: $lampModeLabel'
+        : 'Status perangkat';
+    final motorValue = switch ((motor, paused)) {
+      (true, _) => 'Berputar',
+      (_, true) => 'Dijeda',
+      (false, false) => 'Standby',
+      _ => '--',
+    };
+    final motorStatus = !isConnected
+        ? 'Tidak diketahui'
+        : pendingPause
+        ? 'Jeda diminta'
+        : motor == true
+        ? (snapshot.motorDurationSeconds != null
+              ? 'Durasi ${snapshot.motorDurationSeconds} detik'
+              : 'Sedang memutar')
+        : paused
+        ? 'Rotasi dijeda'
+        : countdown != null
+        ? (countdown == 0
+              ? 'Segera berputar'
+              : 'Putar lagi ${_formatCountdown(countdown)}')
+        : snapshot.motorIntervalHours != null
+        ? 'Setiap ${snapshot.motorIntervalHours} jam'
+        : motor == null
+        ? 'Belum melapor'
+        : 'Jadwal aktif';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7F9FC),
@@ -147,56 +208,65 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                   const SizedBox(width: 12),
 
                   // TOMBOL NOTIFIKASI
-                  Material(
-                    color: const Color(0xFFFFF3C4),
-                    borderRadius: BorderRadius.circular(14),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => context.push('/notifications'),
-                      child: SizedBox(
-                        width: 44,
-                        height: 44,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          alignment: Alignment.center,
-                          children: [
-                            const Icon(
-                              Icons.notifications_none_rounded,
-                              color: Color(0xFF0D3158),
-                              size: 22,
-                            ),
-                            if (unreadCount > 0)
-                              Positioned(
-                                top: 5,
-                                right: 5,
-                                child: Container(
-                                  constraints: const BoxConstraints(
-                                    minWidth: 16,
-                                    minHeight: 16,
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                  ),
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xFFDC2626),
-                                    shape: BoxShape.rectangle,
-                                    borderRadius: BorderRadius.all(
-                                      Radius.circular(8),
-                                    ),
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    unreadCount > 9 ? '9+' : '$unreadCount',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      height: 1.1,
-                                    ),
-                                  ),
+                  Semantics(
+                    button: true,
+                    label: unreadCount > 0
+                        ? 'Notifikasi, $unreadCount belum dibaca'
+                        : 'Notifikasi',
+                    child: Tooltip(
+                      message: 'Notifikasi',
+                      child: Material(
+                        color: const Color(0xFFFFF3C4),
+                        borderRadius: BorderRadius.circular(14),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => context.push('/notifications'),
+                          child: SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              alignment: Alignment.center,
+                              children: [
+                                const Icon(
+                                  Icons.notifications_none_rounded,
+                                  color: Color(0xFF0D3158),
+                                  size: 22,
                                 ),
-                              ),
-                          ],
+                                if (unreadCount > 0)
+                                  Positioned(
+                                    top: 5,
+                                    right: 5,
+                                    child: Container(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 16,
+                                        minHeight: 16,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                      ),
+                                      decoration: const BoxDecoration(
+                                        color: Color(0xFFB91C1C),
+                                        shape: BoxShape.rectangle,
+                                        borderRadius: BorderRadius.all(
+                                          Radius.circular(8),
+                                        ),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        unreadCount > 9 ? '9+' : '$unreadCount',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          height: 1.1,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -441,9 +511,11 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                       ],
                     ),
                     const SizedBox(height: 17),
-                    const Text(
-                      'Sistem PID aktif, parameter termal & sirkulasi udara beroperasi normal.',
-                      style: TextStyle(
+                    Text(
+                      isConnected
+                          ? 'Inkubator aktif mengirim telemetri sensor dan status perangkat.'
+                          : 'Inkubator belum mengirim telemetri terbaru.',
+                      style: const TextStyle(
                         color: Color(0xFFB8D0F4),
                         fontSize: 12,
                         height: 1.5,
@@ -477,51 +549,78 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                 updateTime == null
                     ? 'Bacaan sensor terbaru belum tersedia'
                     : 'Pembacaan sensor terakhir: $updateTime',
-                style: const TextStyle(color: Color(0xFF8493A9), fontSize: 10),
+                style: const TextStyle(color: Color(0xFF475569), fontSize: 11),
               ),
               const SizedBox(height: 12),
 
-              Row(
-                children: [
-                  Expanded(
-                    child: sensorCard(
-                      title: 'Suhu Inkubator',
-                      value: temperatureText,
-                      icon: Icons.thermostat,
-                      color: const Color(0xFF3976B8),
-                      background: const Color(0xFFEAF3FF),
-                      status: 'Sesuai target',
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: sensorCard(
-                      title: 'Kelembapan',
-                      value: humidityText,
-                      icon: Icons.water_drop_outlined,
-                      color: const Color(0xFFB38A23),
-                      background: const Color(0xFFFFF5D9),
-                      status: 'Sesuai target',
-                    ),
-                  ),
-                ],
+              _buildMonitoringGrid(
+                tempCard: sensorCard(
+                  title: 'Suhu Inkubator',
+                  value: temperatureText,
+                  icon: Icons.thermostat,
+                  color: const Color(0xFF24538A),
+                  background: const Color(0xFFEAF3FF),
+                  status: tempStatus,
+                ),
+                humidityCard: sensorCard(
+                  title: 'Kelembapan',
+                  value: humidityText,
+                  icon: Icons.water_drop_outlined,
+                  color: const Color(0xFF7A5600),
+                  background: const Color(0xFFFFF5D9),
+                  status: humidityStatus,
+                ),
+                lampCard: sensorCard(
+                  title: 'Lampu Pemanas',
+                  value: lampValue,
+                  icon: lamp == true
+                      ? Icons.lightbulb_rounded
+                      : Icons.lightbulb_outline_rounded,
+                  color: lamp == true
+                      ? const Color(0xFF9A4206)
+                      : const Color(0xFF475569),
+                  background: lamp == true
+                      ? const Color(0xFFFFF1E0)
+                      : const Color(0xFFF1F5F9),
+                  status: lampStatus,
+                ),
+                motorCard: sensorCard(
+                  title: 'Motor Pembalik',
+                  value: motorValue,
+                  icon: Icons.sync_rounded,
+                  color: motor == true
+                      ? const Color(0xFF1B6F40)
+                      : paused
+                      ? const Color(0xFF9B2D2D)
+                      : isConnected && motor == false
+                      ? const Color(0xFF315F9B)
+                      : const Color(0xFF475569),
+                  background: motor == true
+                      ? const Color(0xFFE8F7EE)
+                      : paused
+                      ? const Color(0xFFFDEAEA)
+                      : isConnected && motor == false
+                      ? const Color(0xFFEEF4FB)
+                      : const Color(0xFFF1F5F9),
+                  status: motorStatus,
+                ),
               ),
 
               const SizedBox(height: 8),
               Text(
                 isConnected
-                    ? '*Data sensor real-time dari backend IoT. '
-                          'Pembacaan diperbarui otomatis tiap 20 detik.'
-                    : '*Inkubator tidak terhubung — nilai "--" berarti sensor '
-                          'belum melapor. Data diperbarui otomatis tiap 20 detik.',
-                style: const TextStyle(fontSize: 9, color: Color(0xFF8996A9)),
+                    ? 'Data sensor dan perangkat diperbarui otomatis.'
+                    : 'Inkubator terputus. Angka yang terlihat adalah data terakhir.',
+                style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
               ),
 
               const SizedBox(height: 22),
 
-              _SensorHistoryChart(
+              SensorHistoryChart(
                 serverHistory: snapshot.sensorHistory,
                 mqttHistory: sensor?.history ?? const [],
+                tempMin: snapshot.tempMin,
+                tempMax: snapshot.tempMax,
               ),
 
               const SizedBox(height: 20),
@@ -569,10 +668,12 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               const SizedBox(height: 20),
 
               IncubatorManualControlCard(
-                lampMode: _optimisticLampMode ?? snapshot.lampMode,
-                lampOn: snapshot.lamp,
-                motorRunning: snapshot.motor,
-                motorPaused: snapshot.motorPaused,
+                lampMode: activeLampMode,
+                lampOn: lamp,
+                motorRunning: motor,
+                motorPaused: isConnected
+                    ? (sensor?.motorPaused ?? snapshot.motorPaused)
+                    : null,
                 serverMotorPaused: snapshot.controlMotorPaused == true,
                 busy: _sendingControl,
                 onLampModeChanged: (mode) => _sendManualControl({
@@ -634,6 +735,93 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     );
   }
 
+  static String _formatCountdown(int seconds) {
+    if (seconds < 60) return '$seconds detik';
+    final hours = seconds ~/ 3600;
+    final minutes = (seconds % 3600) ~/ 60;
+    if (hours == 0) return '$minutes menit';
+    return minutes == 0 ? '$hours jam' : '$hours jam $minutes menit';
+  }
+
+  Widget _buildMonitoringGrid({
+    required Widget tempCard,
+    required Widget humidityCard,
+    required Widget lampCard,
+    required Widget motorCard,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 640) {
+          return IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: tempCard),
+                const SizedBox(width: 12),
+                Expanded(child: humidityCard),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: Row(
+                    key: const ValueKey('incubator-device-status'),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: lampCard),
+                      const SizedBox(width: 12),
+                      Expanded(child: motorCard),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        if (constraints.maxWidth < 260) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              tempCard,
+              const SizedBox(height: 10),
+              humidityCard,
+              const SizedBox(height: 10),
+              Column(
+                key: const ValueKey('incubator-device-status'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [lampCard, const SizedBox(height: 10), motorCard],
+              ),
+            ],
+          );
+        }
+        return Column(
+          children: [
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: tempCard),
+                  const SizedBox(width: 12),
+                  Expanded(child: humidityCard),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            IntrinsicHeight(
+              key: const ValueKey('incubator-device-status'),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: lampCard),
+                  const SizedBox(width: 12),
+                  Expanded(child: motorCard),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   // SENSOR CARD
   Widget sensorCard({
     required String title,
@@ -652,12 +840,19 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: color, size: 23),
+          Icon(icon, color: color, size: 22),
           const SizedBox(height: 10),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(title, style: TextStyle(fontSize: 10, color: color)),
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
           ),
           const SizedBox(height: 4),
           FittedBox(
@@ -666,17 +861,18 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
             child: Text(
               value,
               style: TextStyle(
-                fontSize: 25,
+                fontSize: 24,
                 fontWeight: FontWeight.bold,
                 color: color,
               ),
             ),
           ),
-          const SizedBox(height: 5),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(status, style: TextStyle(fontSize: 9, color: color)),
+          const SizedBox(height: 6),
+          Text(
+            status,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: color),
           ),
         ],
       ),
@@ -817,534 +1013,6 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _SensorHistoryChart extends StatelessWidget {
-  const _SensorHistoryChart({
-    required this.serverHistory,
-    required this.mqttHistory,
-  });
-
-  final List<IncubatorHistoryEntry> serverHistory;
-  final List<IncubatorHistoryEntry> mqttHistory;
-
-  List<IncubatorHistoryEntry> _mergedEntries() {
-    final server = serverHistory.where((e) => e.capturedAt != null).toList()
-      ..sort((a, b) => a.capturedAt!.compareTo(b.capturedAt!));
-    final lastServerAt = server.isEmpty ? null : server.last.capturedAt!;
-    final merged = <IncubatorHistoryEntry>[
-      ...server,
-      ...mqttHistory.where(
-        (e) =>
-            e.capturedAt != null &&
-            (lastServerAt == null || e.capturedAt!.isAfter(lastServerAt)),
-      ),
-    ]..sort((a, b) => a.capturedAt!.compareTo(b.capturedAt!));
-    if (merged.isEmpty) return merged;
-    final cutoff = merged.last.capturedAt!.subtract(const Duration(hours: 2));
-    return merged.where((e) => !e.capturedAt!.isBefore(cutoff)).toList();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final entries = _mergedEntries();
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(17),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Riwayat kondisi inkubator',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF17395F),
-                      ),
-                    ),
-                    SizedBox(height: 3),
-                    Text(
-                      'Riwayat 2 jam terakhir dari server + update realtime MQTT',
-                      style: TextStyle(fontSize: 11, color: Color(0xFF475569)),
-                    ),
-                  ],
-                ),
-              ),
-              if (entries.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEEF4FB),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    '${entries.length} titik',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF315F9B),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 16),
-          _SensorSeriesPanel(
-            entries: entries,
-            label: 'Suhu',
-            unit: '°C',
-            icon: Icons.thermostat,
-            color: const Color(0xFF315F9B),
-            targetMin: 37.0,
-            targetMax: 38.0,
-            valueOf: (e) => e.temperature,
-          ),
-          const SizedBox(height: 14),
-          _SensorSeriesPanel(
-            entries: entries,
-            label: 'Kelembapan',
-            unit: '%',
-            icon: Icons.water_drop_outlined,
-            color: const Color(0xFF8A5C00),
-            targetMin: 55.0,
-            targetMax: 65.0,
-            valueOf: (e) => e.humidity,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SensorSeriesPanel extends StatelessWidget {
-  const _SensorSeriesPanel({
-    required this.entries,
-    required this.label,
-    required this.unit,
-    required this.icon,
-    required this.color,
-    required this.targetMin,
-    required this.targetMax,
-    required this.valueOf,
-  });
-
-  final List<IncubatorHistoryEntry> entries;
-  final String label;
-  final String unit;
-  final IconData icon;
-  final Color color;
-  final double targetMin;
-  final double targetMax;
-  final double? Function(IncubatorHistoryEntry) valueOf;
-
-  String _formatNumber(double value) =>
-      value.toStringAsFixed(unit == '%' ? 0 : 1);
-
-  String _formatTime(DateTime date, {bool includeSeconds = false}) {
-    final local = date.toLocal();
-    final hh = local.hour.toString().padLeft(2, '0');
-    final mm = local.minute.toString().padLeft(2, '0');
-    if (!includeSeconds) return '$hh:$mm';
-    final ss = local.second.toString().padLeft(2, '0');
-    return '$hh:$mm:$ss';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final available = entries
-        .where((e) => valueOf(e)?.isFinite ?? false)
-        .toList();
-    final hasSeries =
-        available.length >= 2 &&
-        available.first.capturedAt != available.last.capturedAt;
-
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE6EDF5)),
-      ),
-      child: hasSeries ? _buildChart(available) : _buildWaiting(available),
-    );
-  }
-
-  Widget _buildWaiting(List<IncubatorHistoryEntry> available) {
-    final singleValue = available.isNotEmpty ? valueOf(available.last) : null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 16, color: color),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: color,
-                ),
-              ),
-            ),
-            if (singleValue != null)
-              Text(
-                '${_formatNumber(singleValue)}$unit',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: const Color(0xFFE2E8F0)),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.show_chart, size: 18, color: Color(0xFF475569)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  singleValue == null
-                      ? 'Menunggu sedikitnya dua pembacaan pada waktu berbeda.'
-                      : '1 pembacaan diterima (${_formatNumber(singleValue)}$unit). Menunggu titik berikutnya.',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFF475569),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildChart(List<IncubatorHistoryEntry> available) {
-    final values = available.map((e) => valueOf(e)!).toList();
-    final low = values.reduce((a, b) => a < b ? a : b);
-    final high = values.reduce((a, b) => a > b ? a : b);
-    final latest = values.last;
-    final inTarget = latest >= targetMin && latest <= targetMax;
-
-    // Beri ruang vertikal cukup agar garis tidak menempel tepi atas/bawah.
-    final span = (high - low).abs();
-    final pad = (span < 1.0 ? 1.0 : span * 0.25);
-    final minY = low - pad;
-    final maxY = high + pad;
-    final yInterval = (maxY - minY) / 2;
-
-    final start = available.first.capturedAt!;
-    final end = available.last.capturedAt!;
-    final duration = end.difference(start).inMilliseconds.toDouble();
-    final showSeconds = end.difference(start).inMinutes < 2;
-
-    final spots = available
-        .map(
-          (e) => FlSpot(
-            e.capturedAt!.difference(start).inMilliseconds.toDouble(),
-            valueOf(e)!,
-          ),
-        )
-        .toList();
-
-    // Pita zona ideal hanya digambar jika beririsan dengan rentang sumbu Y.
-    final bandStart = targetMin.clamp(minY, maxY);
-    final bandEnd = targetMax.clamp(minY, maxY);
-    final hasTargetBand = bandEnd > bandStart;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Baris atas: nama metrik + nilai terakhir
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Icon(icon, size: 16, color: color),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: color,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              '${_formatNumber(latest)}$unit',
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: Color(0xFF17395F),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        // Ringkasan Min/Maks & Target ideal
-        Wrap(
-          spacing: 10,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              'Min ${_formatNumber(low)} · Maks ${_formatNumber(high)}$unit',
-              style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
-            ),
-            Text(
-              'Target ${_formatNumber(targetMin)}–${_formatNumber(targetMax)}$unit${inTarget ? ' (Ideal)' : ''}',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: inTarget ? FontWeight.w600 : FontWeight.normal,
-                color: inTarget
-                    ? const Color(0xFF1B6F40)
-                    : const Color(0xFF475569),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 136,
-          child: LineChart(
-            LineChartData(
-              minX: 0,
-              maxX: duration,
-              minY: minY,
-              maxY: maxY,
-              clipData: const FlClipData.all(),
-              rangeAnnotations: hasTargetBand
-                  ? RangeAnnotations(
-                      horizontalRangeAnnotations: [
-                        HorizontalRangeAnnotation(
-                          y1: bandStart,
-                          y2: bandEnd,
-                          color: const Color(0xFF10B981).withValues(alpha: 0.1),
-                        ),
-                      ],
-                    )
-                  : null,
-              titlesData: FlTitlesData(
-                topTitles: const AxisTitles(
-                  sideTitles: SideTitles(showTitles: false),
-                ),
-                rightTitles: const AxisTitles(
-                  sideTitles: SideTitles(showTitles: false),
-                ),
-                bottomTitles: const AxisTitles(
-                  sideTitles: SideTitles(showTitles: false),
-                ),
-                leftTitles: AxisTitles(
-                  sideTitles: SideTitles(
-                    showTitles: true,
-                    reservedSize: 40,
-                    interval: yInterval,
-                    getTitlesWidget: (value, meta) {
-                      final isEdgeOrMid =
-                          (value - minY).abs() < yInterval * 0.15 ||
-                          (value - maxY).abs() < yInterval * 0.15 ||
-                          (value - (minY + yInterval)).abs() < yInterval * 0.15;
-                      if (!isEdgeOrMid) return const SizedBox.shrink();
-                      return SideTitleWidget(
-                        meta: meta,
-                        space: 6,
-                        child: Text(
-                          _formatNumber(value),
-                          style: const TextStyle(
-                            fontSize: 10,
-                            color: Color(0xFF475569),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-              borderData: FlBorderData(
-                show: true,
-                border: const Border(
-                  bottom: BorderSide(color: Color(0xFFD5E0EC)),
-                ),
-              ),
-              gridData: FlGridData(
-                show: true,
-                drawVerticalLine: false,
-                horizontalInterval: yInterval,
-                getDrawingHorizontalLine: (_) => const FlLine(
-                  color: Color(0xFFDCE4EE),
-                  strokeWidth: 1,
-                  dashArray: [4, 4],
-                ),
-              ),
-              lineTouchData: LineTouchData(
-                handleBuiltInTouches: true,
-                getTouchedSpotIndicator: (barData, spotIndexes) => spotIndexes
-                    .map(
-                      (_) => TouchedSpotIndicatorData(
-                        FlLine(
-                          color: color.withValues(alpha: 0.5),
-                          strokeWidth: 1.5,
-                          dashArray: [3, 3],
-                        ),
-                        FlDotData(
-                          show: true,
-                          getDotPainter: (_, _, _, _) => FlDotCirclePainter(
-                            radius: 5,
-                            color: Colors.white,
-                            strokeWidth: 2.5,
-                            strokeColor: color,
-                          ),
-                        ),
-                      ),
-                    )
-                    .toList(),
-                touchTooltipData: LineTouchTooltipData(
-                  fitInsideHorizontally: true,
-                  fitInsideVertically: true,
-                  tooltipBorderRadius: BorderRadius.circular(8),
-                  getTooltipColor: (_) => const Color(0xFF0D3158),
-                  getTooltipItems: (spots) => spots
-                      .map(
-                        (spot) => LineTooltipItem(
-                          '${_formatTime(start.add(Duration(milliseconds: spot.x.round())), includeSeconds: showSeconds)}\n${_formatNumber(spot.y)}$unit',
-                          const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      )
-                      .toList(),
-                ),
-              ),
-              lineBarsData: [
-                LineChartBarData(
-                  spots: spots,
-                  color: color,
-                  barWidth: 2.5,
-                  isStrokeCapRound: true,
-                  isCurved: true,
-                  curveSmoothness: 0.25,
-                  preventCurveOverShooting: true,
-                  belowBarData: BarAreaData(
-                    show: true,
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        color.withValues(alpha: 0.18),
-                        color.withValues(alpha: 0.0),
-                      ],
-                    ),
-                  ),
-                  dotData: FlDotData(
-                    show: true,
-                    checkToShowDot: (spot, barData) =>
-                        available.length <= 8 || spot == barData.spots.last,
-                    getDotPainter: (spot, _, barData, _) {
-                      final isLast = spot == barData.spots.last;
-                      return FlDotCirclePainter(
-                        radius: isLast ? 4 : 2.5,
-                        color: isLast ? Colors.white : color,
-                        strokeWidth: isLast ? 2.5 : 0,
-                        strokeColor: color,
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Padding(
-          padding: const EdgeInsets.only(left: 40),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _formatTime(start, includeSeconds: showSeconds),
-                    style: const TextStyle(
-                      fontSize: 10,
-                      color: Color(0xFF475569),
-                    ),
-                  ),
-                ),
-              ),
-              if (available.length >= 3 && !showSeconds) ...[
-                const SizedBox(width: 6),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      _formatTime(
-                        start.add(
-                          Duration(milliseconds: (duration / 2).round()),
-                        ),
-                      ),
-                      style: const TextStyle(
-                        fontSize: 10,
-                        color: Color(0xFF475569),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(width: 6),
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerRight,
-                  child: Text(
-                    _formatTime(end, includeSeconds: showSeconds),
-                    style: const TextStyle(
-                      fontSize: 10,
-                      color: Color(0xFF475569),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 }

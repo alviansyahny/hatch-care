@@ -102,11 +102,8 @@ class LivePage extends ConsumerWidget {
 
               // Tampilan Feed Kamera Live
               LiveCandlingDisplay(
-                onZoomIn: () => _showFullscreenZoom(
-                  context,
-                  snapshot.image,
-                  snapshot.detections,
-                ),
+                onZoomIn: (image, detections) =>
+                    _showFullscreenZoom(context, image, detections),
                 image: snapshot.image,
                 detections: snapshot.detections,
                 isLoading: isFirstLoading,

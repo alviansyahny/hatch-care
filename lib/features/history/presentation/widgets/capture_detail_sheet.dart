@@ -500,9 +500,7 @@ class _EggConfidenceRow extends StatelessWidget {
                 ),
               ),
               Text(
-                detection.confidencePercent != null
-                    ? '${detection.confidencePercent}%'
-                    : '-',
+                detection.confidenceLabel ?? '-',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,

@@ -6,11 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:hatch_care/core/constants/app_colors.dart';
 import 'package:hatch_care/features/live/domain/models/incubator_models.dart';
 
-/// Foto tray inkubator dengan overlay bounding box hasil deteksi YOLO.
-///
-/// Koordinat `box` dari backend memakai piksel citra asli (mis. 1600x1200),
-/// jadi widget ini mengambil ukuran asli citra lebih dulu lalu menggambar
-/// box dengan skala yang sama seperti gambar yang ditampilkan.
+/// Foto tray beserta overlay YOLO dalam koordinat piksel citra asli.
 class LiveDetectionImage extends StatefulWidget {
   const LiveDetectionImage({
     super.key,
@@ -18,112 +14,126 @@ class LiveDetectionImage extends StatefulWidget {
     this.detections = const [],
     this.fit = BoxFit.contain,
     this.semanticLabel = 'Foto tray inkubator',
+    this.keepPreviousPhoto = false,
+    this.overlayBuilder,
   });
 
-  /// Sumber foto tray (URL jaringan atau base64).
   final IncubatorImage image;
-
-  /// Hasil deteksi YOLO yang akan digambar sebagai bounding box.
   final List<EggDetection> detections;
-
-  /// Cara gambar diposisikan di dalam kotak yang tersedia.
   final BoxFit fit;
-
-  /// Label aksesibilitas untuk gambar.
   final String semanticLabel;
+  final bool keepPreviousPhoto;
+  final Widget Function(IncubatorImage, List<EggDetection>)? overlayBuilder;
 
   @override
   State<LiveDetectionImage> createState() => _LiveDetectionImageState();
 }
 
+typedef _PhotoFrame = ({
+  IncubatorImage photo,
+  ImageInfo info,
+  List<EggDetection> detections,
+});
+
 class _LiveDetectionImageState extends State<LiveDetectionImage> {
-  ImageProvider? _provider;
   ImageStream? _stream;
   ImageStreamListener? _listener;
-  Size? _imageSize;
-  Object? _error;
-  String? _imageKey;
+  _PhotoFrame? _frame;
+  bool _initialized = false;
+  bool _failed = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncImage();
+    if (_initialized) return;
+    _initialized = true;
+    _load();
   }
 
   @override
   void didUpdateWidget(covariant LiveDetectionImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_keyFor(oldWidget.image) != _keyFor(widget.image)) {
-      _syncImage();
+    if (!_sameSource(oldWidget.image, widget.image)) {
+      _load();
+    } else if (_frame case final frame?
+        when _sameSource(frame.photo, widget.image)) {
+      _frame = (
+        photo: frame.photo,
+        info: frame.info,
+        detections: widget.detections,
+      );
     }
   }
 
   @override
   void dispose() {
     _detachStream();
+    _replaceFrame(null);
     super.dispose();
   }
 
-  String? _keyFor(IncubatorImage image) {
-    if (image.isEmpty) return null;
-    return image.isNetwork
-        ? 'network:${image.networkUrl}'
-        : 'memory:${image.base64Data}';
+  static bool _sameSource(IncubatorImage a, IncubatorImage b) =>
+      a.networkUrl == b.networkUrl && a.base64Data == b.base64Data;
+
+  void _replaceFrame(_PhotoFrame? next) {
+    _frame?.info.dispose();
+    _frame = next;
   }
 
-  void _syncImage() {
-    final key = _keyFor(widget.image);
-    if (key == _imageKey) return;
-    _imageKey = key;
+  void _load() {
     _detachStream();
-    _imageSize = null;
-    _error = null;
+    _failed = false;
+    final photo = widget.image;
+    if (!widget.keepPreviousPhoto || photo.isEmpty) _replaceFrame(null);
+    if (photo.isEmpty) return;
 
-    if (key == null) {
-      _provider = null;
+    final ImageProvider provider;
+    try {
+      provider = photo.isNetwork
+          ? NetworkImage(photo.networkUrl!)
+          : MemoryImage(base64Decode(photo.base64Data!));
+    } on FormatException {
+      _failed = true;
       return;
     }
 
-    final ImageProvider provider;
-    if (widget.image.isNetwork) {
-      provider = NetworkImage(widget.image.networkUrl!);
-    } else {
-      try {
-        provider = MemoryImage(base64Decode(widget.image.base64Data!));
-      } catch (error) {
-        _provider = null;
-        _error = error;
-        return;
-      }
-    }
-    _provider = provider;
-
+    final stream = provider.resolve(createLocalImageConfiguration(context));
     final listener = ImageStreamListener(
-      (info, _) {
-        if (!mounted) return;
-        final size = Size(
-          info.image.width.toDouble(),
-          info.image.height.toDouble(),
-        );
-        if (size != _imageSize) {
-          setState(() => _imageSize = size);
+      (info, synchronous) {
+        if (!mounted || !identical(stream, _stream)) {
+          info.dispose();
+          return;
+        }
+        void showFrame() {
+          // New boxes must only replace the overlay when the matching photo arrives.
+          _replaceFrame((
+            photo: photo,
+            info: info,
+            detections: widget.detections,
+          ));
+          _failed = false;
+        }
+
+        if (synchronous) {
+          showFrame();
+        } else {
+          setState(showFrame);
         }
       },
-      onError: (error, stackTrace) {
-        if (mounted) setState(() => _error = error);
+      onError: (_, _) {
+        if (mounted && identical(stream, _stream))
+          setState(() => _failed = true);
       },
     );
+    _stream = stream;
     _listener = listener;
-    _stream = provider.resolve(createLocalImageConfiguration(context))
-      ..addListener(listener);
+    stream.addListener(listener);
   }
 
   void _detachStream() {
     final stream = _stream;
     final listener = _listener;
-    if (stream != null && listener != null) {
-      stream.removeListener(listener);
-    }
+    if (stream != null && listener != null) stream.removeListener(listener);
     _stream = null;
     _listener = null;
   }
@@ -131,84 +141,104 @@ class _LiveDetectionImageState extends State<LiveDetectionImage> {
   @override
   Widget build(BuildContext context) {
     if (widget.image.isEmpty) return const SizedBox.shrink();
-    if (_error != null) return const _ImagePlaceholder();
-
-    final provider = _provider;
-    if (provider == null) return const _ImagePlaceholder();
-
-    final imageSize = _imageSize;
-    if (imageSize == null) {
-      return Image(
-        image: provider,
-        fit: widget.fit,
-        semanticLabel: widget.semanticLabel,
-        errorBuilder: (context, error, stackTrace) => const _ImagePlaceholder(),
-      );
+    final frame = _frame;
+    if (frame == null) {
+      if (widget.keepPreviousPhoto)
+        return Center(child: _loadStatus(hasPhoto: false));
+      return _failed ? const _ImagePlaceholder() : const SizedBox.shrink();
     }
-
-    final detected = widget.detections
-        .where((detection) => detection.hasBox)
-        .toList(growable: false);
-
+    final pending = !_sameSource(frame.photo, widget.image);
     return LayoutBuilder(
       builder: (context, constraints) {
+        final imageSize = Size(
+          frame.info.image.width.toDouble(),
+          frame.info.image.height.toDouble(),
+        );
+        Widget photoStack(Rect? rect) => Stack(
+          fit: StackFit.expand,
+          children: [
+            Semantics(
+              image: true,
+              label: widget.semanticLabel,
+              child: RawImage(
+                image: frame.info.image,
+                scale: frame.info.scale,
+                fit: widget.fit,
+              ),
+            ),
+            if (frame.detections.any((d) => d.hasBox))
+              CustomPaint(
+                key: const ValueKey('egg-detection-overlay'),
+                painter: EggDetectionPainter(
+                  imageSize: imageSize,
+                  detections: frame.detections
+                      .where((d) => d.hasBox)
+                      .toList(growable: false),
+                  imageRect: rect,
+                ),
+              ),
+            if (widget.overlayBuilder case final builder?)
+              builder(frame.photo, frame.detections),
+            if (widget.keepPreviousPhoto && pending)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 52,
+                child: Align(
+                  alignment: Alignment.bottomLeft,
+                  child: _loadStatus(hasPhoto: true),
+                ),
+              ),
+          ],
+        );
         if (!constraints.hasBoundedWidth ||
             !constraints.hasBoundedHeight ||
-            constraints.maxWidth <= 0 ||
-            constraints.maxHeight <= 0) {
+            constraints.biggest.isEmpty) {
           return Center(
             child: AspectRatio(
-              aspectRatio: imageSize.width / imageSize.height,
-              child: _buildImageStack(
-                provider: provider,
-                imageSize: imageSize,
-                detected: detected,
-                imageRect: null,
-              ),
+              aspectRatio: imageSize.aspectRatio,
+              child: photoStack(null),
             ),
           );
         }
-
-        final fitted = applyBoxFit(widget.fit, imageSize, constraints.biggest);
-        final imageRect = Alignment.center.inscribe(
-          fitted.destination,
+        final fit = applyBoxFit(widget.fit, imageSize, constraints.biggest);
+        final dest = Alignment.center.inscribe(
+          fit.destination,
           Offset.zero & constraints.biggest,
         );
-
-        return _buildImageStack(
-          provider: provider,
-          imageSize: imageSize,
-          detected: detected,
-          imageRect: imageRect,
-        );
+        return photoStack(dest);
       },
     );
   }
 
-  Widget _buildImageStack({
-    required ImageProvider provider,
-    required Size imageSize,
-    required List<EggDetection> detected,
-    required Rect? imageRect,
-  }) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Image(
-          image: provider,
-          fit: widget.fit,
-          semanticLabel: widget.semanticLabel,
-        ),
-        if (detected.isNotEmpty)
-          CustomPaint(
-            key: const ValueKey('egg-detection-overlay'),
-            painter: EggDetectionPainter(
-              imageSize: imageSize,
-              detections: detected,
-              imageRect: imageRect,
+  Widget _loadStatus({required bool hasPhoto}) {
+    final label = _failed
+        ? (hasPhoto ? 'Foto baru gagal dimuat' : 'Foto inkubator gagal dimuat')
+        : (hasPhoto ? 'Memuat foto baru…' : 'Memuat foto inkubator…');
+    return Material(
+      color: AppColors.feedDark.withValues(alpha: 0.86),
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(color: Colors.white, fontSize: 12),
             ),
-          ),
-      ],
+            if (_failed)
+              TextButton(
+                onPressed: () => setState(_load),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.tertiary,
+                ),
+                child: const Text('Coba lagi'),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -109,16 +109,20 @@ class EggDetection {
   /// `true` jika koordinat box valid untuk digambar.
   bool get hasBox => width > 0 && height > 0;
 
-  /// Keyakinan model dalam persen (0–100); null bila tidak dikirim server.
-  int? get confidencePercent =>
-      confidence == null ? null : (confidence! * 100).round();
+  /// YOLO reports four decimal places on a 0–1 scale; preserve them as %.
+  String? get confidenceLabel {
+    final score = confidence;
+    if (score == null || !score.isFinite || score < 0 || score > 1) return null;
+    final percent = (score * 100).toStringAsFixed(2);
+    return '${percent.replaceFirst(RegExp(r'\.?0+$'), '')}%';
+  }
 
-  /// Label ringkas untuk badge di atas bounding box, mis. `#1 retak 54.2%`.
+  /// Label ringkas untuk badge di atas bounding box, mis. `#1 retak 54.21%`.
   String get displayLabel {
     final parts = <String>[
       if (id != null) '#$id',
       label,
-      if (confidence != null) '${(confidence! * 100).toStringAsFixed(1)}%',
+      if (confidenceLabel case final percent?) percent,
     ];
     return parts.join(' ');
   }
@@ -152,8 +156,14 @@ class IncubatorSnapshot {
     this.lamp,
     this.motor,
     this.motorPaused,
+    this.turnCountdownSec,
     this.lampMode,
     this.controlMotorPaused,
+    this.motorDurationSeconds,
+    this.motorIntervalHours,
+    this.captureIntervalSeconds,
+    this.tempMin,
+    this.tempMax,
     this.crackConfidencePercent = 80,
     this.rssi,
     this.lastCaptureAt,
@@ -177,8 +187,14 @@ class IncubatorSnapshot {
       lamp = null,
       motor = null,
       motorPaused = null,
+      turnCountdownSec = null,
       lampMode = null,
       controlMotorPaused = null,
+      motorDurationSeconds = null,
+      motorIntervalHours = null,
+      captureIntervalSeconds = null,
+      tempMin = null,
+      tempMax = null,
       crackConfidencePercent = 80,
       rssi = null,
       lastCaptureAt = null,
@@ -264,11 +280,21 @@ class IncubatorSnapshot {
   /// Status jeda yang dilaporkan perangkat, bukan perintah yang dikirim.
   final bool? motorPaused;
 
+  /// Sisa detik sampai jadwal putar motor berikutnya (dari telemetri ESP32).
+  final int? turnCountdownSec;
+
   /// Mode lampu aktif yang tersimpan di server (`auto`, `on`, `off`).
   final String? lampMode;
 
   /// Status jeda motor yang tersimpan di server.
   final bool? controlMotorPaused;
+
+  /// Pengaturan jadwal dari server, bukan timer perangkat.
+  final int? motorDurationSeconds;
+  final int? motorIntervalHours;
+  final int? captureIntervalSeconds;
+  final double? tempMin;
+  final double? tempMax;
 
   /// Ambang confidence (%) deteksi telur retak untuk peringatan & jeda motor.
   final int crackConfidencePercent;

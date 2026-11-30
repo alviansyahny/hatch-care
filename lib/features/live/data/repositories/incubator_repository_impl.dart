@@ -121,7 +121,7 @@ class IncubatorRepositoryImpl implements IncubatorRepository {
             latest.detections.isNotEmpty);
     final topLevelMatches = _detectionMatchesPhoto(
       dto.detectionPhotoId,
-      latest?.id,
+      dto.photoId ?? latest?.id,
     );
     final useLatest = latest != null && latestHasDetection;
     final useTopLevel = !useLatest && topLevelMatches;
@@ -150,8 +150,14 @@ class IncubatorRepositoryImpl implements IncubatorRepository {
       lamp: dto.lamp,
       motor: dto.motor,
       motorPaused: dto.motorPaused,
+      turnCountdownSec: dto.turnCountdownSec,
       lampMode: dto.lampMode,
       controlMotorPaused: dto.controlMotorPaused,
+      motorDurationSeconds: dto.motorDurationSeconds,
+      motorIntervalHours: dto.motorIntervalHours,
+      captureIntervalSeconds: dto.captureIntervalSeconds,
+      tempMin: dto.tempMin,
+      tempMax: dto.tempMax,
       crackConfidencePercent: dto.crackConfidencePercent ?? 80,
       rssi: dto.rssi,
       lastCaptureAt: _parseTime(dto.photoTimestamp, null) ?? latest?.capturedAt,

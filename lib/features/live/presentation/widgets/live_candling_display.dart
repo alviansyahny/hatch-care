@@ -19,7 +19,7 @@ class LiveCandlingDisplay extends StatelessWidget {
     this.isOnline = false,
   });
 
-  final VoidCallback onZoomIn;
+  final void Function(IncubatorImage, List<EggDetection>) onZoomIn;
 
   /// Sumber gambar tray dari backend.
   final IncubatorImage image;
@@ -72,105 +72,66 @@ class LiveCandlingDisplay extends StatelessWidget {
             ),
           ),
 
-          // Gambar tray / keadaan placeholder
           Positioned.fill(child: _buildContent()),
-
-          // Tombol "Perbesar Foto" di pojok kanan bawah
-          Positioned(
-            right: 14,
-            bottom: 14,
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: image.isEmpty ? null : onZoomIn,
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.92),
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Colors.black26,
-                        blurRadius: 4,
-                        offset: Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.search,
-                        size: 15,
-                        color: image.isEmpty
-                            ? AppColors.textMuted
-                            : AppColors.primaryDark,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        'Perbesar Foto',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: image.isEmpty
-                              ? AppColors.textMuted
-                              : AppColors.primaryDark,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
         ],
       ),
     );
   }
 
   Widget _buildContent() {
-    if (isLoading && image.isEmpty) {
-      return Container(
-        width: double.infinity,
-        height: 280,
-        color: AppColors.feedDark,
-        child: const Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircularProgressIndicator(
-                strokeWidth: 2.5,
-                color: AppColors.tertiary,
+    if (!image.isEmpty) {
+      return LiveDetectionImage(
+        image: image,
+        detections: detections,
+        keepPreviousPhoto: true,
+        overlayBuilder: (photo, visibleDetections) => Stack(
+          children: [
+            if (visibleDetections.isNotEmpty)
+              Positioned(
+                top: 12,
+                left: 12,
+                right: 12,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: _DetectionBadge(detections: visibleDetections),
+                ),
               ),
-              SizedBox(height: 10),
-              Text(
-                'Menghubungkan ke inkubator...',
-                style: TextStyle(color: Colors.white70, fontSize: 11),
+            Positioned(
+              right: 14,
+              bottom: 14,
+              child: FilledButton.icon(
+                onPressed: () => onZoomIn(photo, visibleDetections),
+                style: FilledButton.styleFrom(
+                  foregroundColor: AppColors.primaryDark,
+                  backgroundColor: Colors.white.withValues(alpha: 0.92),
+                  textStyle: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                icon: const Icon(Icons.search, size: 16),
+                label: const Text('Perbesar Foto'),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
     }
 
-    if (!image.isEmpty) {
-      return SizedBox(
-        width: double.infinity,
-        height: 280,
-        child: Stack(
-          fit: StackFit.expand,
+    if (isLoading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            LiveDetectionImage(image: image, detections: detections),
-            if (detections.isNotEmpty)
-              Positioned(
-                top: 12,
-                left: 12,
-                child: _DetectionBadge(detections: detections),
-              ),
+            CircularProgressIndicator(
+              strokeWidth: 2.5,
+              color: AppColors.tertiary,
+            ),
+            SizedBox(height: 10),
+            Text(
+              'Menghubungkan ke inkubator...',
+              style: TextStyle(color: Colors.white70, fontSize: 11),
+            ),
           ],
         ),
       );

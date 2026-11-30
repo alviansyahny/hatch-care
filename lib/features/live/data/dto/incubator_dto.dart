@@ -183,14 +183,21 @@ class IncubatorLatestDto {
     required this.detections,
     this.detectionStatus,
     this.detectionPhotoId,
+    this.photoId,
     this.temperature,
     this.humidity,
     this.lamp,
     this.motor,
     this.rssi,
     this.motorPaused,
+    this.turnCountdownSec,
     this.lampMode,
     this.controlMotorPaused,
+    this.motorDurationSeconds,
+    this.motorIntervalHours,
+    this.captureIntervalSeconds,
+    this.tempMin,
+    this.tempMax,
     this.crackConfidencePercent,
     this.lastUpdated,
     this.timestamp,
@@ -223,14 +230,23 @@ class IncubatorLatestDto {
   /// ID foto yang dianalisis YOLO pada `detection` teratas (bila dikirim).
   final String? detectionPhotoId;
 
+  /// ID foto yang sedang ditampilkan, terpisah dari ID hasil deteksi.
+  final String? photoId;
+
   final double? temperature;
   final double? humidity;
   final bool? lamp;
   final bool? motor;
   final int? rssi;
   final bool? motorPaused;
+  final int? turnCountdownSec;
   final String? lampMode;
   final bool? controlMotorPaused;
+  final int? motorDurationSeconds;
+  final int? motorIntervalHours;
+  final int? captureIntervalSeconds;
+  final double? tempMin;
+  final double? tempMax;
   final int? crackConfidencePercent;
   final String? lastUpdated;
   final int? timestamp;
@@ -275,6 +291,15 @@ class IncubatorLatestDto {
         sensorHistory.add(IncubatorHistoryEntryDto.fromJson(item));
       }
     }
+    final control = json['control'] is Map ? json['control'] as Map : const {};
+    final minTemp = _asDouble(control['tempMin']);
+    final maxTemp = _asDouble(control['tempMax']);
+    final hasTempRange =
+        minTemp != null &&
+        maxTemp != null &&
+        minTemp.isFinite &&
+        maxTemp.isFinite &&
+        minTemp < maxTemp;
     return IncubatorLatestDto(
       status: json['status'] is String ? json['status'] as String : null,
       online: json['online'] == true,
@@ -282,7 +307,8 @@ class IncubatorLatestDto {
       totalEggs: rawTotalEggs is num ? rawTotalEggs.toInt() : detections.length,
       detections: detections,
       detectionStatus: detection?.status,
-      detectionPhotoId: _asId(json['photo_id']) ?? detection?.photoId,
+      detectionPhotoId: detection?.photoId,
+      photoId: _asId(json['photo_id']),
       temperature: _asDouble(json['temperature']),
       humidity: _asDouble(json['humidity']),
       lamp: json['lamp'] is bool ? json['lamp'] as bool : null,
@@ -290,9 +316,29 @@ class IncubatorLatestDto {
       motorPaused: json['motorPaused'] is bool
           ? json['motorPaused'] as bool
           : null,
-      lampMode: _lampMode(json['control']),
-      controlMotorPaused: _controlMotorPaused(json['control']),
-      crackConfidencePercent: _crackConfidencePercent(json['control']),
+      turnCountdownSec: _boundedInt(json['turnCountdownSec'], 0, 86400 * 7),
+      lampMode: _lampMode(control['lampMode']),
+      controlMotorPaused: control['motorPaused'] is bool
+          ? control['motorPaused'] as bool
+          : null,
+      motorDurationSeconds: _boundedInt(
+        control['motorDurationSeconds'],
+        1,
+        180,
+      ),
+      motorIntervalHours: _boundedInt(control['motorIntervalHours'], 1, 24),
+      captureIntervalSeconds: _boundedInt(
+        control['captureIntervalSeconds'],
+        15,
+        3600,
+      ),
+      tempMin: hasTempRange ? minTemp : null,
+      tempMax: hasTempRange ? maxTemp : null,
+      crackConfidencePercent: _boundedInt(
+        control['crackConfidencePercent'],
+        10,
+        99,
+      ),
       rssi: json['rssi'] is num ? (json['rssi'] as num).toInt() : null,
       lastUpdated: json['last_updated'] is String
           ? json['last_updated'] as String
@@ -325,26 +371,16 @@ class IncubatorLatestDto {
     return null;
   }
 
-  static String? _lampMode(Object? control) {
-    if (control is! Map) return null;
-    final raw = control['lampMode'];
+  static String? _lampMode(Object? raw) {
     if (raw is! String) return null;
     final mode = raw.trim().toLowerCase();
     return mode == 'auto' || mode == 'on' || mode == 'off' ? mode : null;
   }
 
-  static bool? _controlMotorPaused(Object? control) {
-    if (control is! Map) return null;
-    final raw = control['motorPaused'];
-    return raw is bool ? raw : null;
-  }
-
-  static int? _crackConfidencePercent(Object? control) {
-    if (control is! Map) return null;
-    final raw = control['crackConfidencePercent'];
-    if (raw is! num) return null;
+  static int? _boundedInt(Object? raw, int min, int max) {
+    if (raw is! num || !raw.isFinite || raw < min || raw > max) return null;
     final value = raw.toInt();
-    return value >= 10 && value <= 99 ? value : null;
+    return raw == value ? value : null;
   }
 
   static double? _asDouble(Object? value) {

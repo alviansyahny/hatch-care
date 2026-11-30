@@ -65,8 +65,22 @@ void main() {
     expect(snapshot.crackAlerts.single.confidence, .801);
   });
 
+  test('skor pada kotak YOLO tidak membulatkan 80.01% menjadi 80%', () {
+    expect(
+      const EggDetection(label: 'retak', confidence: 0.8).displayLabel,
+      'retak 80%',
+    );
+    expect(
+      const EggDetection(label: 'retak', confidence: 0.8001).displayLabel,
+      'retak 80.01%',
+    );
+  });
+
   test('status jeda dan ambang confidence dibaca dari response', () {
-    expect(IncubatorLatestDto.fromJson({'motorPaused': true}).motorPaused, true);
+    expect(
+      IncubatorLatestDto.fromJson({'motorPaused': true}).motorPaused,
+      true,
+    );
     expect(IncubatorLatestDto.fromJson({}).motorPaused, isNull);
     expect(
       IncubatorLatestDto.fromJson({

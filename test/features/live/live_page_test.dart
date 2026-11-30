@@ -47,11 +47,10 @@ void main() {
     });
 
     await tester.pumpWidget(_buildTestableLiveScreen(size: size));
-    await tester.pumpAndSettle();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    await pumpUntilVisible(
+      tester,
+      find.byKey(const ValueKey('egg-detection-overlay')),
     );
-    await tester.pumpAndSettle();
 
     // Verifikasi judul dan timestamp
     expect(find.text('Live'), findsOneWidget);
@@ -88,10 +87,10 @@ void main() {
     });
 
     await tester.pumpWidget(_buildTestableLiveScreen(size: size));
-    await tester.pump();
+    final zoom = find.text('Perbesar Foto');
+    await pumpUntilVisible(tester, zoom);
 
-    // Ketuk tombol perbesar foto
-    await tester.tap(find.text('Perbesar Foto'));
+    await tester.tap(zoom);
     await tester.pumpAndSettle();
 
     // Modal dialog fullscreen terbuka dengan tombol close

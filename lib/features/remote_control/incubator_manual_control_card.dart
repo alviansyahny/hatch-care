@@ -95,10 +95,15 @@ class IncubatorManualControlCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              _StatusChip(
-                label: lampStatusText,
-                active: lampOn == true,
-                activeColor: const Color(0xFFD97706),
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: _StatusChip(
+                    label: lampStatusText,
+                    active: lampOn == true,
+                    activeColor: const Color(0xFFD97706),
+                  ),
+                ),
               ),
             ],
           ),
@@ -149,11 +154,16 @@ class IncubatorManualControlCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              _StatusChip(
-                label: motorStatusText,
-                active: motorRunning == true && !_isMotorPaused,
-                warning: _isMotorPaused,
-                activeColor: const Color(0xFF059669),
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: _StatusChip(
+                    label: motorStatusText,
+                    active: motorRunning == true && !_isMotorPaused,
+                    warning: _isMotorPaused,
+                    activeColor: const Color(0xFF059669),
+                  ),
+                ),
               ),
             ],
           ),

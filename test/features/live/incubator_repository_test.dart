@@ -82,6 +82,38 @@ void main() {
       expect(snapshot.detections.first.hasBox, isTrue);
     });
 
+    test(
+      'light snapshot ignores a detection tagged for a different photo',
+      () async {
+        final repo = IncubatorRepositoryImpl(
+          _mockClient(
+            200,
+            jsonEncode({
+              'online': true,
+              'image': '/incubator/photo/latest.jpg',
+              'photo_id': 'latest',
+              'photo_timestamp': 1762899990,
+              'photo_fresh': true,
+              'history': [],
+              'detection': {
+                'photo_id': 'earlier',
+                'status': 'success',
+                'total_eggs': 1,
+                'detections': [
+                  {'class': 'retak', 'confidence': 0.95},
+                ],
+              },
+            }),
+          ),
+        );
+        final snapshot = await repo.fetchLatest();
+        expect(snapshot.lastCaptureAt?.millisecondsSinceEpoch, 1762899990000);
+        expect(snapshot.photoFresh, isTrue);
+        expect(snapshot.detectionStatus, isNull);
+        expect(snapshot.detections, isEmpty);
+      },
+    );
+
     test('fetchLatest memakai deteksi milik foto utama dari riwayat', () async {
       final repo = IncubatorRepositoryImpl(
         _mockClient(

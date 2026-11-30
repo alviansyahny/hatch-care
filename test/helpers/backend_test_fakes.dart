@@ -2,12 +2,24 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 import 'package:hatch_care/features/egg_check/domain/models/candling_job_models.dart';
 import 'package:hatch_care/features/egg_check/presentation/providers/egg_check_backend_provider.dart';
 import 'package:hatch_care/features/live/domain/models/incubator_models.dart';
 import 'package:hatch_care/features/live/presentation/providers/incubator_provider.dart';
 import 'package:hatch_care/features/live/presentation/providers/sensor_mqtt_provider.dart';
+
+/// Menunggu hasil decode mesin Flutter tanpa menebak durasinya.
+Future<void> pumpUntilVisible(WidgetTester tester, Finder finder) async {
+  for (var attempt = 0; attempt < 100 && finder.evaluate().isEmpty; attempt++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+  }
+  expect(finder, findsOneWidget);
+}
 
 /// Fake state & helper untuk test widget TANPA koneksi jaringan asli.
 /// Semua notifier di-override sehingga tidak ada timer polling berjalan.
@@ -104,7 +116,9 @@ Widget backendOverriddenScope({required Widget child}) {
       ),
       eggCaptureProvider.overrideWith(_FakeEggCaptureNotifier.new),
       incubatorLatestProvider.overrideWith(_FakeIncubatorLatestNotifier.new),
-      sensorMqttProvider.overrideWith((ref) => const Stream<SensorReadings>.empty()),
+      sensorMqttProvider.overrideWith(
+        (ref) => const Stream<SensorReadings>.empty(),
+      ),
     ],
     child: child,
   );

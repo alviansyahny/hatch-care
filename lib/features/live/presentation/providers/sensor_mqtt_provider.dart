@@ -246,8 +246,6 @@ final sensorMqttProvider = StreamProvider.autoDispose<SensorReadings>((ref) {
         }
       });
       client.subscribe('incubator/telemetry', MqttQos.atMostOnce);
-      client.subscribe('incubator/temperature', MqttQos.atMostOnce);
-      client.subscribe('incubator/humidity', MqttQos.atMostOnce);
     } catch (_) {
       client.disconnect();
       clear();

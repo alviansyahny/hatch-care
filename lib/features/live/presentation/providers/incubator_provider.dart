@@ -18,10 +18,11 @@ final incubatorRepositoryProvider = Provider<IncubatorRepository>((ref) {
 });
 
 // ---------------------------------------------------------------------------
-// Polling data terkini (2 detik)
+// Polling snapshot server (30 detik; sensor live datang dari MQTT)
 // ---------------------------------------------------------------------------
 
-/// State polling `GET /incubator/latest` tiap 2 detik.
+/// State polling `GET /incubator/latest` tiap 30 detik untuk foto, YOLO, dan
+/// sinkronisasi riwayat/kontrol (telemetri sensor live dipasok oleh MQTT).
 ///
 /// - Timer berhenti saat layar ditutup (autoDispose) dan saat app di
 ///   background.
@@ -29,7 +30,7 @@ final incubatorRepositoryProvider = Provider<IncubatorRepository>((ref) {
 /// - Tick dilewati jika request sebelumnya belum selesai (tidak menumpuk).
 /// - Semua kegagalan dipetakan ke pesan Indonesia.
 class IncubatorLatestNotifier extends AsyncNotifier<IncubatorSnapshot> {
-  static const _pollInterval = Duration(seconds: 2);
+  static const _pollInterval = Duration(seconds: 30);
   static const _recaptureTimeout = Duration(seconds: 50);
   static const _recapturePollInterval = Duration(seconds: 2);
 

@@ -37,7 +37,7 @@ class FakeRepository implements IncubatorRepository {
 }
 
 void main() {
-  testWidgets('polling berjalan setiap dua detik dan berhenti saat dispose', (
+  testWidgets('polling berjalan setiap 30 detik dan berhenti saat dispose', (
     tester,
   ) async {
     final repo = FakeRepository();
@@ -47,13 +47,15 @@ void main() {
     final subscription = container.listen(incubatorLatestProvider, (_, _) {});
     await tester.pump();
     expect(repo.calls, 1);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 10));
+    expect(repo.calls, 1);
+    await tester.pump(const Duration(seconds: 20));
     expect(repo.calls, 2);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 30));
     expect(repo.calls, 3);
     subscription.close();
     container.dispose();
-    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 60));
     expect(repo.calls, 3);
   });
 
@@ -68,14 +70,14 @@ void main() {
     await tester.pump();
     final pending = Completer<IncubatorSnapshot>();
     repo.next = () => pending.future;
-    await tester.pump(const Duration(seconds: 2));
-    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pump(const Duration(seconds: 60));
     expect(repo.calls, 2);
     pending.completeError(StateError('offline'));
     await tester.pump();
     expect(container.read(incubatorLatestProvider).hasError, isTrue);
     repo.next = null;
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 30));
     expect(repo.calls, 3);
     expect(container.read(incubatorLatestProvider).hasValue, isTrue);
     subscription.close();
@@ -94,14 +96,14 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(seconds: 90));
     expect(repo.calls, 1);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(repo.calls, 2);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 30));
     expect(repo.calls, 3);
     subscription.close();
     container.dispose();
@@ -118,15 +120,15 @@ void main() {
     await tester.pump();
     final pending = Completer<IncubatorSnapshot>();
     repo.next = () => pending.future;
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 30));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 60));
     expect(repo.calls, 2);
     pending.complete(const IncubatorSnapshot.empty());
     await tester.pump();
     repo.next = null;
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 30));
     expect(repo.calls, 3);
     subscription.close();
     container.dispose();
@@ -147,7 +149,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     pending.complete(const IncubatorSnapshot.empty());
-    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 60));
     expect(repo.calls, 1);
     expect(tester.takeException(), isNull);
     container.dispose();
@@ -168,7 +170,7 @@ void main() {
     await tester.pump();
     final pending = Completer<IncubatorSnapshot>();
     repo.next = () => pending.future;
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 30));
     final result = container.read(incubatorLatestProvider.notifier).recapture();
     await tester.pump();
     expect(repo.captures, 0);
@@ -204,7 +206,7 @@ void main() {
     expect((await result)?.totalEggs, 2);
     expect(container.read(incubatorRecaptureProvider), isFalse);
     final calls = repo.calls;
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 30));
     expect(repo.calls, calls + 1);
     recaptureSubscription.close();
     subscription.close();
